@@ -4,7 +4,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string_view>
+
+#include "crypto/secure_buffer.h"
 
 struct sqlite3;
 struct sqlite3_stmt;
@@ -25,6 +28,9 @@ class Statement {
   void BindBlob(int index, const std::array<std::byte, N>& value) {
     BindBlobRaw(index, value.data(), static_cast<int>(N));
   }
+  // Binds a blob of any length. The bytes must stay alive until the
+  // statement is stepped. An empty span binds NULL, as in SQLite.
+  void BindBlob(int index, std::span<const std::byte> value);
 
   int Step();
 
@@ -39,6 +45,9 @@ class Statement {
     std::memcpy(out.data(), blob, N);
     return true;
   }
+  // Copies a non-NULL, non-empty blob of at most `max_size` bytes into a
+  // freshly allocated `out`. On failure `out` is left untouched.
+  bool ColumnBlob(int index, SecureBuffer& out, std::size_t max_size) const;
 
  private:
   sqlite3_stmt* stmt_ = nullptr;
