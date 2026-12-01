@@ -81,6 +81,8 @@ std::string_view ToString(CoreStatus status) noexcept {
       return "already exists";
     case CoreStatus::kCorrupted:
       return "corrupted";
+    case CoreStatus::kBufferTooSmall:
+      return "buffer too small";
     case CoreStatus::kError:
       break;
   }

@@ -55,7 +55,8 @@ enum {
   kCoreInvalidArgument = 6,
   kCoreAlreadyExists = 7,
   kCoreCorrupted = 8,
-  kCoreError = 9
+  kCoreError = 9,
+  kCoreBufferTooSmall = 10
 };
 
 typedef struct CoreSession CoreSession;

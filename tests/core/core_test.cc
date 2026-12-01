@@ -511,6 +511,7 @@ TEST(CoreStatusTest, EveryStatusHasAName) {
   EXPECT_EQ(ToString(CoreStatus::kBusy), "busy");
   EXPECT_EQ(ToString(CoreStatus::kWrongPassword), "wrong password");
   EXPECT_EQ(ToString(CoreStatus::kError), "error");
+  EXPECT_EQ(ToString(CoreStatus::kBufferTooSmall), "buffer too small");
 }
 
 TEST_F(CoreTest, CreateRejectsEmptyPassword) {

@@ -91,6 +91,7 @@ TEST_F(CoreInterfaceTest, ResultNames) {
   EXPECT_STREQ(CoreResultName(kCoreOk), "ok");
   EXPECT_STREQ(CoreResultName(kCoreBusy), "busy");
   EXPECT_STREQ(CoreResultName(kCoreCorrupted), "corrupted");
+  EXPECT_STREQ(CoreResultName(kCoreBufferTooSmall), "buffer too small");
   EXPECT_STREQ(CoreResultName(12345), "unknown");
 }
 
