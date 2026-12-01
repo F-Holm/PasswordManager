@@ -59,8 +59,11 @@ jobs:
 
       - name: Install Dependencies (Windows)
         if: runner.os == 'Windows'
+        # The runner image ships an older LLVM, which `choco install` leaves
+        # in place; its MSVC STL needs a newer Clang, so upgrade it.
         run: |
-          choco install cmake ninja cppcheck llvm
+          choco install cmake ninja cppcheck
+          choco upgrade llvm
 
       # --- EXECUTION ---
       - name: Run Execution Pipeline
