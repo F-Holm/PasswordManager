@@ -7,6 +7,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -18,11 +19,16 @@
 #include "types/account_size.h"
 
 static_assert(kCoreDescriptionSize == AccountSize::kDescription);
+static_assert(kCoreFieldNameSize == AccountSize::kFieldName);
+static_assert(kCoreMaxFieldValueSize == AccountSize::kMaxFieldValue);
+static_assert(std::is_same_v<CoreFieldType, std::underlying_type_t<FieldType>>);
+static_assert(kCoreFieldText == static_cast<int>(FieldType::kText));
+static_assert(kCoreFieldEmail == static_cast<int>(FieldType::kEmail));
+static_assert(kCoreFieldUrl == static_cast<int>(FieldType::kUrl));
+static_assert(kCoreFieldNote == static_cast<int>(FieldType::kNote));
+static_assert(kCoreFieldTotp == static_cast<int>(FieldType::kTotp));
 static_assert(kCoreMaxGeneratedPasswordLength == kMaxGeneratedPasswordLength);
 static_assert(kCoreAnyRevision == Core::kAnyRevision);
-static_assert(sizeof(CoreAccount) ==
-              sizeof(std::int64_t) + kCoreDescriptionSize + kCoreEmailSize +
-                  kCoreUsernameSize + kCorePasswordSize + kCoreExtraSize);
 
 // CoreSession simply wraps a Core; it exists so the public header can expose
 // an opaque pointer instead of the C++ class definition.
@@ -30,58 +36,10 @@ struct CoreSession {
   Core core;
 };
 
-namespace {
-
-// CoreAccount still has the fixed email/username/password/extra slots of
-// the old account layout. Until the C interface exposes fields, each slot
-// maps to a field of a well-known name.
-void AppendIfSet(AccountFields& fields, FieldType type, std::string_view name,
-                 std::span<const char> slot) {
-  const std::string_view value = GetAccountField(slot);
-  if (!value.empty()) {
-    fields.Append(type, name, value);
-  }
-}
-
-std::span<char> SlotFor(CoreAccount& account, std::string_view name) noexcept {
-  if (name == "Email") {
-    return account.email;
-  }
-  if (name == "Username") {
-    return account.username;
-  }
-  if (name == "Password") {
-    return account.password;
-  }
-  if (name == "Notes") {
-    return account.extra;
-  }
-  return {};
-}
-
-void ToPlain(const CoreAccount& in, AccountPlain& out) {
-  std::memcpy(out.description.data(), in.description, out.description.size());
-  AppendIfSet(out.fields, FieldType::kEmail, "Email", in.email);
-  AppendIfSet(out.fields, FieldType::kText, "Username", in.username);
-  AppendIfSet(out.fields, FieldType::kText, "Password", in.password);
-  AppendIfSet(out.fields, FieldType::kNote, "Notes", in.extra);
-}
-
-bool FromPlain(const AccountPlain& in, CoreAccount& out) noexcept {
-  out = CoreAccount{};
-  out.revision = in.revision;
-  std::memcpy(out.description, in.description.data(), in.description.size());
-  for (std::size_t i = 0; i < in.fields.Size(); ++i) {
-    const FieldView field = in.fields.Get(i);
-    const std::span<char> slot = SlotFor(out, field.name);
-    if (!slot.empty() && !SetAccountField(slot, field.value)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-}  // namespace
+// Likewise for an AccountPlain under construction.
+struct CoreAccountDraft {
+  AccountPlain plain;
+};
 
 namespace {
 
@@ -229,28 +187,73 @@ bool CoreIsOpen(const CoreSession* session) {
   return session != nullptr && session->core.IsOpen();
 }
 
-CoreResult CoreAddAccount(CoreSession* session, const CoreAccount* account,
-                          std::int64_t* out_id) {
-  if (session == nullptr || account == nullptr) {
+CoreAccountDraft* CoreDraftNew(void) {
+  return new (std::nothrow) CoreAccountDraft();
+}
+
+void CoreDraftFree(CoreAccountDraft* draft) {
+  delete draft;
+}
+
+void CoreDraftClear(CoreAccountDraft* draft) {
+  if (draft != nullptr) {
+    draft->plain.SetZero();
+  }
+}
+
+CoreResult CoreDraftSetDescription(CoreAccountDraft* draft,
+                                   const char* description,
+                                   std::size_t description_size) {
+  if (draft == nullptr || (description == nullptr && description_size > 0)) {
+    return kCoreInvalidArgument;
+  }
+  // A NULL description (with size 0) clears it; "" keeps the pointer valid.
+  const std::string_view value =
+      description == nullptr ? std::string_view("")
+                             : std::string_view(description, description_size);
+  return SetAccountField(draft->plain.description, value)
+             ? kCoreOk
+             : kCoreInvalidArgument;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): named for callers.
+CoreResult CoreDraftAddField(CoreAccountDraft* draft, CoreFieldType type,
+                             const char* name, std::size_t name_size,
+                             const char* value, std::size_t value_size) {
+  if (draft == nullptr || (name == nullptr && name_size > 0) ||
+      (value == nullptr && value_size > 0)) {
     return kCoreInvalidArgument;
   }
   return Guard([&] {
-    AccountPlain plain;
-    ToPlain(*account, plain);
-    return session->core.AddAccount(plain, out_id);
+    const std::string_view name_view = name == nullptr
+                                           ? std::string_view{}
+                                           : std::string_view(name, name_size);
+    const std::string_view value_view =
+        value == nullptr ? std::string_view{}
+                         : std::string_view(value, value_size);
+    return draft->plain.fields.Append(static_cast<FieldType>(type), name_view,
+                                      value_view)
+               ? CoreStatus::kOk
+               : CoreStatus::kInvalidArgument;
   });
+}
+
+CoreResult CoreAddAccount(CoreSession* session, const CoreAccountDraft* draft,
+                          std::int64_t* out_id) {
+  if (session == nullptr || draft == nullptr) {
+    return kCoreInvalidArgument;
+  }
+  return Guard([&] { return session->core.AddAccount(draft->plain, out_id); });
 }
 
 CoreResult CoreEditAccount(CoreSession* session, std::int64_t id,
                            std::int64_t expected_revision,
-                           const CoreAccount* account) {
-  if (session == nullptr || account == nullptr) {
+                           const CoreAccountDraft* draft) {
+  if (session == nullptr || draft == nullptr) {
     return kCoreInvalidArgument;
   }
   return Guard([&] {
-    AccountPlain plain;
-    ToPlain(*account, plain);
-    return session->core.EditAccount(id, expected_revision, plain);
+    return session->core.EditAccount(id, expected_revision, draft->plain);
   });
 }
 
@@ -361,8 +364,8 @@ CoreResult CoreCompact(CoreSession* session) {
 }
 
 CoreResult CoreGetAccount(CoreSession* session, std::int64_t id,
-                          CoreAccount* out_account) {
-  if (session == nullptr || out_account == nullptr) {
+                          CoreAccountHeader* out_header) {
+  if (session == nullptr || out_header == nullptr) {
     return kCoreInvalidArgument;
   }
   return Guard([&] {
@@ -370,9 +373,45 @@ CoreResult CoreGetAccount(CoreSession* session, std::int64_t id,
     if (!account.has_value()) {
       return account.error();
     }
-    return FromPlain(**account, *out_account) ? CoreStatus::kOk
-                                              : CoreStatus::kError;
+    const AccountPlain& plain = **account;
+    out_header->revision = plain.revision;
+    std::memcpy(out_header->description, plain.description.data(),
+                plain.description.size());
+    out_header->field_count = plain.fields.Size();
+    return CoreStatus::kOk;
   });
+}
+
+CoreResult CoreGetAccountField(const CoreSession* session,
+                               std::size_t field_index, CoreFieldType* out_type,
+                               char out_name[kCoreFieldNameSize],
+                               char* out_value, std::size_t value_capacity,
+                               std::size_t* out_value_size) {
+  if (session == nullptr || out_type == nullptr || out_name == nullptr ||
+      out_value_size == nullptr ||
+      (out_value == nullptr && value_capacity > 0)) {
+    return kCoreInvalidArgument;
+  }
+  const AccountPlain* account = session->core.CurrentAccount();
+  if (account == nullptr || field_index >= account->fields.Size()) {
+    return kCoreNotFound;
+  }
+
+  const FieldView field = account->fields.Get(field_index);
+  *out_value_size = field.value.size();
+  if (value_capacity < field.value.size()) {
+    return kCoreBufferTooSmall;
+  }
+  *out_type = static_cast<CoreFieldType>(field.type);
+  std::memset(out_name, 0, kCoreFieldNameSize);
+  if (!field.name.empty()) {
+    std::memcpy(out_name, field.name.data(), field.name.size());
+  }
+  // out_value is non-NULL here unless the value is empty.
+  if (out_value != nullptr && !field.value.empty()) {
+    std::memcpy(out_value, field.value.data(), field.value.size());
+  }
+  return kCoreOk;
 }
 
 void CoreClearAccount(CoreSession* session) {
