@@ -8,10 +8,13 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "db/db.h"
+#include "types/account_fields.h"
+#include "types/account_size.h"
 
 namespace {
 
@@ -25,11 +28,23 @@ AccountPlain MakeAccount(std::string_view description, std::string_view email,
                          std::string_view extra) {
   AccountPlain account;
   EXPECT_TRUE(SetAccountField(account.description, description));
-  EXPECT_TRUE(SetAccountField(account.email, email));
-  EXPECT_TRUE(SetAccountField(account.username, username));
-  EXPECT_TRUE(SetAccountField(account.password, password));
-  EXPECT_TRUE(SetAccountField(account.extra, extra));
+  EXPECT_TRUE(account.fields.Append(FieldType::kEmail, "Email", email));
+  EXPECT_TRUE(account.fields.Append(FieldType::kText, "Username", username));
+  EXPECT_TRUE(account.fields.Append(FieldType::kText, "Password", password));
+  EXPECT_TRUE(account.fields.Append(FieldType::kNote, "Notes", extra));
   return account;
+}
+
+// Value of the first field named `name`, or "" if there is none.
+std::string_view FieldValue(const AccountPlain& account,
+                            std::string_view name) {
+  for (std::size_t i = 0; i < account.fields.Size(); ++i) {
+    const FieldView field = account.fields.Get(i);
+    if (field.name == name) {
+      return field.value;
+    }
+  }
+  return {};
 }
 
 // Returns the account at `position`, or nullptr if GetAccount fails.
@@ -154,10 +169,10 @@ TEST_F(CoreTest, AddAndGetAccountRoundTrip) {
   const AccountPlain* fetched = Fetch(core, IdAt(0));
   ASSERT_NE(fetched, nullptr);
   EXPECT_EQ(GetAccountField(fetched->description), "My Bank");
-  EXPECT_EQ(GetAccountField(fetched->email), "me@example.com");
-  EXPECT_EQ(GetAccountField(fetched->username), "me");
-  EXPECT_EQ(GetAccountField(fetched->password), "s3cr3t!");
-  EXPECT_EQ(GetAccountField(fetched->extra), "some extra notes");
+  EXPECT_EQ(FieldValue(*fetched, "Email"), "me@example.com");
+  EXPECT_EQ(FieldValue(*fetched, "Username"), "me");
+  EXPECT_EQ(FieldValue(*fetched, "Password"), "s3cr3t!");
+  EXPECT_EQ(FieldValue(*fetched, "Notes"), "some extra notes");
 }
 
 TEST_F(CoreTest, GetAccountReportsNotFoundForMissingPosition) {
@@ -216,7 +231,7 @@ TEST_F(CoreTest, EditAccountOverwritesContent) {
   const AccountPlain* fetched = Fetch(core, IdAt(0));
   ASSERT_NE(fetched, nullptr);
   EXPECT_EQ(GetAccountField(fetched->description), "new");
-  EXPECT_EQ(GetAccountField(fetched->password), "new_p");
+  EXPECT_EQ(FieldValue(*fetched, "Password"), "new_p");
 }
 
 TEST_F(CoreTest, EditMissingAccountFails) {
@@ -355,36 +370,118 @@ TEST_F(CoreTest, AddAccountInvalidatesIndexCache) {
 
 TEST_F(CoreTest, SetAccountFieldRejectsOversizedValue) {
   AccountPlain account;
-  const std::string too_long(account.username.size() + 1, 'a');
-  EXPECT_FALSE(SetAccountField(account.username, too_long));
+  const std::string too_long(account.description.size() + 1, 'a');
+  EXPECT_FALSE(SetAccountField(account.description, too_long));
 }
 
 TEST_F(CoreTest, SetAccountFieldZeroPadsRemainder) {
   AccountPlain account;
-  ASSERT_TRUE(SetAccountField(account.username, "ab"));
-  EXPECT_EQ(account.username[2], '\0');
-  EXPECT_EQ(account.username[account.username.size() - 1], '\0');
+  ASSERT_TRUE(SetAccountField(account.description, "ab"));
+  EXPECT_EQ(account.description[2], '\0');
+  EXPECT_EQ(account.description[account.description.size() - 1], '\0');
 }
 
 TEST_F(CoreTest, GetAccountFieldTrimsAtFirstNul) {
   AccountPlain account;
-  ASSERT_TRUE(SetAccountField(account.username, "bob"));
-  EXPECT_EQ(GetAccountField(account.username), "bob");
+  ASSERT_TRUE(SetAccountField(account.description, "bob"));
+  EXPECT_EQ(GetAccountField(account.description), "bob");
 }
 
-TEST_F(CoreTest, AccountPlainDestructorClearsPassword) {
-  alignas(AccountPlain) char buffer[sizeof(AccountPlain)];
+TEST_F(CoreTest, AccountPlainSetZeroClearsEverything) {
+  AccountPlain account = MakeAccount("desc", "e", "u", "s3cr3t", "x");
+  account.revision = 3;
+  account.SetZero();
+  EXPECT_EQ(account.revision, 0);
+  EXPECT_EQ(GetAccountField(account.description), "");
+  EXPECT_TRUE(account.fields.Empty());
+}
+
+TEST_F(CoreTest, RoundTripsAnyNumberOfFields) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+
+  AccountPlain empty;
+  ASSERT_TRUE(SetAccountField(empty.description, "no fields"));
+  AccountPlain card;
+  ASSERT_TRUE(SetAccountField(card.description, "card"));
+  ASSERT_TRUE(card.fields.Append(FieldType::kText, "Number", "4111 1111"));
+  ASSERT_TRUE(card.fields.Append(FieldType::kText, "PIN", "1234"));
+  ASSERT_TRUE(card.fields.Append(FieldType::kUrl, "Bank", "https://bank"));
+  ASSERT_TRUE(card.fields.Append(static_cast<FieldType>(99), "Future", "?"));
+
+  std::int64_t empty_id = -1;
+  std::int64_t card_id = -1;
+  ASSERT_EQ(core.AddAccount(empty, &empty_id), CoreStatus::kOk);
+  ASSERT_EQ(core.AddAccount(card, &card_id), CoreStatus::kOk);
+
+  const AccountPlain* fetched = Fetch(core, empty_id);
+  ASSERT_NE(fetched, nullptr);
+  EXPECT_EQ(GetAccountField(fetched->description), "no fields");
+  EXPECT_TRUE(fetched->fields.Empty());
+
+  fetched = Fetch(core, card_id);
+  ASSERT_NE(fetched, nullptr);
+  ASSERT_EQ(fetched->fields.Size(), 4U);
+  for (std::size_t i = 0; i < 4; ++i) {
+    const FieldView expected = card.fields.Get(i);
+    const FieldView actual = fetched->fields.Get(i);
+    EXPECT_EQ(actual.type, expected.type);
+    EXPECT_EQ(actual.name, expected.name);
+    EXPECT_EQ(actual.value, expected.value);
+  }
+}
+
+TEST_F(CoreTest, CiphertextSizeHidesFieldCount) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  AccountPlain empty;
+  AccountPlain several = MakeAccount("desc", "e", "u", "p", "x");
+  for (int i = 0; i < 10; ++i) {
+    ASSERT_TRUE(several.fields.Append(FieldType::kText, "extra", "value"));
+  }
+  std::int64_t empty_id = -1;
+  std::int64_t several_id = -1;
+  ASSERT_EQ(core.AddAccount(empty, &empty_id), CoreStatus::kOk);
+  ASSERT_EQ(core.AddAccount(several, &several_id), CoreStatus::kOk);
+
+  DB db;
+  ASSERT_TRUE(db.Open(test_file));
+  EXPECT_EQ(db.GetAccount(empty_id)->data.Size(), AccountSize::kMinData);
+  EXPECT_EQ(db.GetAccount(several_id)->data.Size(), AccountSize::kMinData);
+}
+
+TEST_F(CoreTest, EditCanGrowAccountPastMinimumSize) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  std::int64_t id = -1;
+  ASSERT_EQ(core.AddAccount(MakeAccount("desc", "e", "u", "p", "x"), &id),
+            CoreStatus::kOk);
+
+  AccountPlain bigger = MakeAccount("desc", "e", "u", "p", "x");
+  const std::string note(AccountSize::kMinData, 'n');
+  ASSERT_TRUE(bigger.fields.Append(FieldType::kNote, "Long", note));
+  ASSERT_EQ(core.EditAccount(id, Core::kAnyRevision, bigger), CoreStatus::kOk);
 
   {
-    AccountPlain* account = new (buffer) AccountPlain();
-    ASSERT_TRUE(SetAccountField(account->password, "s3cr3t"));
-    account->~AccountPlain();
+    DB db;
+    ASSERT_TRUE(db.Open(test_file));
+    EXPECT_EQ(db.GetAccount(id)->data.Size(), 2 * AccountSize::kMinData);
   }
+  const AccountPlain* fetched = Fetch(core, id);
+  ASSERT_NE(fetched, nullptr);
+  EXPECT_EQ(FieldValue(*fetched, "Long"), note);
+  EXPECT_EQ(FieldValue(*fetched, "Password"), "p");
+}
 
-  const auto* raw = reinterpret_cast<const char*>(buffer);
-  const bool all_zero = std::all_of(raw, raw + sizeof(AccountPlain),
-                                    [](char c) { return c == '\0'; });
-  EXPECT_TRUE(all_zero) << "Destructor did not wipe AccountPlain";
+TEST_F(CoreTest, DataOfInvalidSizeIsCorrupted) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  std::int64_t id = -1;
+  ASSERT_EQ(core.AddAccount(MakeAccount("desc", "e", "u", "p", "x"), &id),
+            CoreStatus::kOk);
+
+  Tamper(test_file, "UPDATE accounts SET data = substr(data, 1, 4000);");
+  EXPECT_EQ(core.GetAccount(id).error(), CoreStatus::kCorrupted);
 }
 
 TEST_F(CoreTest, EditingDrawsFreshIvs) {
@@ -490,7 +587,7 @@ TEST_F(CoreTest, UnlockWithCorrectPasswordReadsAccounts) {
   EXPECT_TRUE(core.IsOpen());
   const AccountPlain* account = Fetch(core, IdAt(0));
   ASSERT_NE(account, nullptr);
-  EXPECT_EQ(GetAccountField(account->password), "secret");
+  EXPECT_EQ(FieldValue(*account, "Password"), "secret");
 }
 
 TEST_F(CoreTest, UnlockWithWrongPasswordFailsAndStaysLocked) {
@@ -536,6 +633,22 @@ TEST_F(CoreTest, UnlockReportsCorruptedForUnknownVersion) {
     ASSERT_TRUE(db.Open(test_file));
     VaultMeta meta = db.GetMeta().value();
     meta.version = VaultMeta::kCurrentVersion + 1;
+    ASSERT_EQ(db.UpdateMeta(meta), DBStatus::kOk);
+  }
+  Core core;
+  EXPECT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kCorrupted);
+}
+
+TEST_F(CoreTest, UnlockRejectsVersionOneVaults) {
+  {
+    Core core;
+    ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  }
+  {
+    DB db;
+    ASSERT_TRUE(db.Open(test_file));
+    VaultMeta meta = db.GetMeta().value();
+    meta.version = 1;  // Fixed email/username/password/extra layout.
     ASSERT_EQ(db.UpdateMeta(meta), DBStatus::kOk);
   }
   Core core;
@@ -671,7 +784,7 @@ TEST_F(CoreChangePasswordTest, NewPasswordOpensEverythingAndOldOneFails) {
               CoreStatus::kOk);
     // The session keeps working with the new key.
     ASSERT_NE(Fetch(core, IdAt(1)), nullptr);
-    EXPECT_EQ(GetAccountField(Fetch(core, IdAt(1))->password), "pw2");
+    EXPECT_EQ(FieldValue(*Fetch(core, IdAt(1)), "Password"), "pw2");
     ASSERT_EQ(core.AddAccount(MakeAccount("new", "e", "u", "p3", "x")),
               CoreStatus::kOk);
   }
@@ -681,9 +794,30 @@ TEST_F(CoreChangePasswordTest, NewPasswordOpensEverythingAndOldOneFails) {
   ASSERT_EQ(core.Unlock(test_file, kNewPassword), CoreStatus::kOk);
   ASSERT_EQ(core.LoadIndex(), CoreStatus::kOk);
   ASSERT_EQ(core.Index().size(), 3u);
-  EXPECT_EQ(GetAccountField(Fetch(core, IdAt(0))->password), "pw1");
-  EXPECT_EQ(GetAccountField(Fetch(core, IdAt(1))->password), "pw2");
-  EXPECT_EQ(GetAccountField(Fetch(core, IdAt(2))->password), "p3");
+  EXPECT_EQ(FieldValue(*Fetch(core, IdAt(0)), "Password"), "pw1");
+  EXPECT_EQ(FieldValue(*Fetch(core, IdAt(1)), "Password"), "pw2");
+  EXPECT_EQ(FieldValue(*Fetch(core, IdAt(2)), "Password"), "p3");
+}
+
+TEST_F(CoreChangePasswordTest, ReencryptsAccountsOfEverySize) {
+  Core core;
+  Populate(core);
+  AccountPlain big = MakeAccount("big", "e", "u", "big-pw", "x");
+  const std::string note(4 * AccountSize::kMinData, 'n');
+  ASSERT_TRUE(big.fields.Append(FieldType::kNote, "Long", note));
+  std::int64_t big_id = -1;
+  ASSERT_EQ(core.AddAccount(big, &big_id), CoreStatus::kOk);
+
+  ASSERT_EQ(core.ChangeMasterPassword(kPassword, kNewPassword),
+            CoreStatus::kOk);
+  core.Close();
+  ASSERT_EQ(core.Unlock(test_file, kNewPassword), CoreStatus::kOk);
+
+  const AccountPlain* fetched = Fetch(core, big_id);
+  ASSERT_NE(fetched, nullptr);
+  EXPECT_EQ(FieldValue(*fetched, "Long"), note);
+  EXPECT_EQ(FieldValue(*fetched, "Password"), "big-pw");
+  EXPECT_EQ(FieldValue(*Fetch(core, IdAt(0)), "Password"), "pw1");
 }
 
 TEST_F(CoreChangePasswordTest, BumpsKeyEpochAndRenewsSalt) {
@@ -755,11 +889,11 @@ TEST_F(CoreChangePasswordTest, FailureHalfwayLeavesTheVaultUntouched) {
   EXPECT_EQ(ReadMeta(), before);
 
   // The session still uses the old key, and so does the file.
-  EXPECT_EQ(GetAccountField(Fetch(core, IdAt(0))->password), "pw1");
+  EXPECT_EQ(FieldValue(*Fetch(core, IdAt(0)), "Password"), "pw1");
   core.Close();
   EXPECT_EQ(core.Unlock(test_file, kNewPassword), CoreStatus::kWrongPassword);
   ASSERT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kOk);
-  EXPECT_EQ(GetAccountField(Fetch(core, IdAt(0))->password), "pw1");
+  EXPECT_EQ(FieldValue(*Fetch(core, IdAt(0)), "Password"), "pw1");
 }
 
 TEST_F(CoreChangePasswordTest, ClearsCachedPlaintext) {
@@ -899,14 +1033,14 @@ TEST_F(CoreTest, ConcurrentEditsOfTheSameAccountAreDetected) {
             CoreStatus::kConflict);
   const AccountPlain* stored = Fetch(gui, id);
   ASSERT_NE(stored, nullptr);
-  EXPECT_EQ(GetAccountField(stored->password), "cli-pw");
+  EXPECT_EQ(FieldValue(*stored, "Password"), "cli-pw");
   EXPECT_EQ(stored->revision, read_revision + 1);
 
   // After reloading, the GUI can save on top of the newer version.
   EXPECT_EQ(gui.EditAccount(id, stored->revision,
                             MakeAccount("bank", "e", "u", "gui-pw", "x")),
             CoreStatus::kOk);
-  EXPECT_EQ(GetAccountField(Fetch(cli, id)->password), "gui-pw");
+  EXPECT_EQ(FieldValue(*Fetch(cli, id), "Password"), "gui-pw");
 }
 
 TEST_F(CoreTest, IndexReportsRevisions) {

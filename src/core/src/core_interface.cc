@@ -6,6 +6,7 @@
 #include <new>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,19 +14,15 @@
 #include "core/core_status.h"
 #include "core/password_generator.h"
 #include "crypto/crypto.h"
+#include "types/account_fields.h"
 #include "types/account_size.h"
 
 static_assert(kCoreDescriptionSize == AccountSize::kDescription);
-static_assert(kCoreEmailSize == AccountSize::kEmail);
-static_assert(kCoreUsernameSize == AccountSize::kUsername);
-static_assert(kCorePasswordSize == AccountSize::kPassword);
-static_assert(kCoreExtraSize == AccountSize::kExtra);
 static_assert(kCoreMaxGeneratedPasswordLength == kMaxGeneratedPasswordLength);
 static_assert(kCoreAnyRevision == Core::kAnyRevision);
 static_assert(sizeof(CoreAccount) ==
-              sizeof(std::int64_t) + AccountSize::kDescription +
-                  AccountSize::kEmail + AccountSize::kUsername +
-                  AccountSize::kPassword + AccountSize::kExtra);
+              sizeof(std::int64_t) + kCoreDescriptionSize + kCoreEmailSize +
+                  kCoreUsernameSize + kCorePasswordSize + kCoreExtraSize);
 
 // CoreSession simply wraps a Core; it exists so the public header can expose
 // an opaque pointer instead of the C++ class definition.
@@ -35,21 +32,53 @@ struct CoreSession {
 
 namespace {
 
-void ToPlain(const CoreAccount& in, AccountPlain& out) noexcept {
-  std::memcpy(out.description.data(), in.description, out.description.size());
-  std::memcpy(out.email.data(), in.email, out.email.size());
-  std::memcpy(out.username.data(), in.username, out.username.size());
-  std::memcpy(out.password.data(), in.password, out.password.size());
-  std::memcpy(out.extra.data(), in.extra, out.extra.size());
+// CoreAccount still has the fixed email/username/password/extra slots of
+// the old account layout. Until the C interface exposes fields, each slot
+// maps to a field of a well-known name.
+void AppendIfSet(AccountFields& fields, FieldType type, std::string_view name,
+                 std::span<const char> slot) {
+  const std::string_view value = GetAccountField(slot);
+  if (!value.empty()) {
+    fields.Append(type, name, value);
+  }
 }
 
-void FromPlain(const AccountPlain& in, CoreAccount& out) noexcept {
+std::span<char> SlotFor(CoreAccount& account, std::string_view name) noexcept {
+  if (name == "Email") {
+    return account.email;
+  }
+  if (name == "Username") {
+    return account.username;
+  }
+  if (name == "Password") {
+    return account.password;
+  }
+  if (name == "Notes") {
+    return account.extra;
+  }
+  return {};
+}
+
+void ToPlain(const CoreAccount& in, AccountPlain& out) {
+  std::memcpy(out.description.data(), in.description, out.description.size());
+  AppendIfSet(out.fields, FieldType::kEmail, "Email", in.email);
+  AppendIfSet(out.fields, FieldType::kText, "Username", in.username);
+  AppendIfSet(out.fields, FieldType::kText, "Password", in.password);
+  AppendIfSet(out.fields, FieldType::kNote, "Notes", in.extra);
+}
+
+bool FromPlain(const AccountPlain& in, CoreAccount& out) noexcept {
+  out = CoreAccount{};
   out.revision = in.revision;
   std::memcpy(out.description, in.description.data(), in.description.size());
-  std::memcpy(out.email, in.email.data(), in.email.size());
-  std::memcpy(out.username, in.username.data(), in.username.size());
-  std::memcpy(out.password, in.password.data(), in.password.size());
-  std::memcpy(out.extra, in.extra.data(), in.extra.size());
+  for (std::size_t i = 0; i < in.fields.Size(); ++i) {
+    const FieldView field = in.fields.Get(i);
+    const std::span<char> slot = SlotFor(out, field.name);
+    if (!slot.empty() && !SetAccountField(slot, field.value)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -339,8 +368,8 @@ CoreResult CoreGetAccount(CoreSession* session, std::int64_t id,
     if (!account.has_value()) {
       return account.error();
     }
-    FromPlain(**account, *out_account);
-    return CoreStatus::kOk;
+    return FromPlain(**account, *out_account) ? CoreStatus::kOk
+                                              : CoreStatus::kError;
   });
 }
 

@@ -24,7 +24,7 @@ AccountBinary MakeAccount(std::byte marker, std::byte uid_marker) {
   AccountBinary account;
   account.uid.fill(uid_marker);
   account.description.fill(marker);
-  account.data = SecureBuffer(AccountSize::kData);
+  account.data = SecureBuffer(AccountSize::kMinData);
   std::ranges::fill(account.data.Bytes(), marker);
   account.iv_description.fill(marker);
   account.iv_data.fill(marker);

@@ -14,24 +14,30 @@
 #include "crypto/crypto.h"
 #include "db/db.h"
 #include "types/account_binary.h"
+#include "types/account_fields.h"
 #include "types/account_index.h"
 #include "types/account_size.h"
 #include "types/vault_meta.h"
 
-// Plaintext view of an account, as exchanged with callers of Core. Every
-// field is a fixed-capacity, NUL-padded buffer sized to match AccountSize,
-// so it can be encrypted into (or decrypted out of) an AccountBinary without
-// heap allocation.
+// Plaintext of an account, as exchanged with callers of Core: a
+// description, shown in account lists and searched, plus any number of
+// fields (see AccountFields). The description is a fixed-capacity,
+// NUL-padded buffer, as in AccountEntry. Move-only, like the secrets it
+// holds.
 struct AccountPlain {
   // Revision the account was read at (set by Core::GetAccount; ignored by
   // AddAccount). Pass it back to EditAccount to detect concurrent edits.
   std::int64_t revision = 0;
   std::array<char, AccountSize::kDescription> description{};
-  std::array<char, AccountSize::kEmail> email{};
-  std::array<char, AccountSize::kUsername> username{};
-  std::array<char, AccountSize::kPassword> password{};
-  std::array<char, AccountSize::kExtra> extra{};
+  AccountFields fields;
 
+  AccountPlain() noexcept = default;
+  AccountPlain(const AccountPlain&) = delete;
+  AccountPlain& operator=(const AccountPlain&) = delete;
+  AccountPlain(AccountPlain&&) noexcept = default;
+  AccountPlain& operator=(AccountPlain&&) noexcept = default;
+
+  // Wipes the description and every field.
   void SetZero() noexcept;
   ~AccountPlain() noexcept;
 };

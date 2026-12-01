@@ -81,10 +81,6 @@ class CoreInterfaceTest : public ::testing::Test {
 
 TEST_F(CoreInterfaceTest, FieldSizesMatchAccountLayout) {
   EXPECT_EQ(sizeof(CoreAccount::description), AccountSize::kDescription);
-  EXPECT_EQ(sizeof(CoreAccount::email), AccountSize::kEmail);
-  EXPECT_EQ(sizeof(CoreAccount::username), AccountSize::kUsername);
-  EXPECT_EQ(sizeof(CoreAccount::password), AccountSize::kPassword);
-  EXPECT_EQ(sizeof(CoreAccount::extra), AccountSize::kExtra);
 }
 
 TEST_F(CoreInterfaceTest, HeaderCompilesAndWorksFromC) {
