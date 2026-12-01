@@ -8,6 +8,7 @@
 
 #include "db/statement.h"
 #include "db/transaction.h"
+#include "types/account_size.h"
 
 DB::DB() noexcept = default;
 
@@ -127,7 +128,7 @@ DBStatus DB::AddAccount(const AccountBinary& account, std::int64_t* out_id) {
 
   insert.BindBlob(1, account.uid);
   insert.BindBlob(2, account.description);
-  insert.BindBlob(3, account.data);
+  insert.BindBlob(3, account.data.Bytes());
   insert.BindBlob(4, account.iv_description);
   insert.BindBlob(5, account.iv_data);
   insert.BindBlob(6, account.tag_description);
@@ -173,7 +174,7 @@ std::expected<AccountBinary, DBStatus> DB::GetAccount(std::int64_t id) {
   AccountBinary account;
   const bool ok = select.ColumnBlob(0, account.uid) &&
                   select.ColumnBlob(1, account.description) &&
-                  select.ColumnBlob(2, account.data) &&
+                  select.ColumnBlob(2, account.data, AccountSize::kMaxData) &&
                   select.ColumnBlob(3, account.iv_description) &&
                   select.ColumnBlob(4, account.iv_data) &&
                   select.ColumnBlob(5, account.tag_description) &&
@@ -210,7 +211,7 @@ DBStatus DB::UpdateAccount(std::int64_t id, std::int64_t expected_revision,
     }
 
     update.BindBlob(1, account.description);
-    update.BindBlob(2, account.data);
+    update.BindBlob(2, account.data.Bytes());
     update.BindBlob(3, account.iv_description);
     update.BindBlob(4, account.iv_data);
     update.BindBlob(5, account.tag_description);
@@ -426,7 +427,7 @@ DB::GetAllAccounts() {
     const std::int64_t id = select.ColumnInt64(0);
     const bool ok = select.ColumnBlob(1, account.uid) &&
                     select.ColumnBlob(2, account.description) &&
-                    select.ColumnBlob(3, account.data) &&
+                    select.ColumnBlob(3, account.data, AccountSize::kMaxData) &&
                     select.ColumnBlob(4, account.iv_description) &&
                     select.ColumnBlob(5, account.iv_data) &&
                     select.ColumnBlob(6, account.tag_description) &&
@@ -435,7 +436,7 @@ DB::GetAllAccounts() {
       return std::unexpected(DBStatus::kError);
     }
     account.revision = select.ColumnInt64(8);
-    result.emplace_back(id, account);
+    result.emplace_back(id, std::move(account));
   }
   if (step != SQLITE_DONE) {
     return std::unexpected(LastStatus());

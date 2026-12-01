@@ -4,16 +4,15 @@
 
 AccountView::AccountView(AccountBinary& account) noexcept
     : description(account.description),
-      email(std::span(account.data).first(AccountSize::kEmail)),
-      user_name(std::span(account.data)
-                    .subspan(AccountSize::kEmail, AccountSize::kUsername)),
-      password(std::span(account.data)
-                   .subspan(AccountSize::kEmail + AccountSize::kUsername,
-                            AccountSize::kPassword)),
-      extra(std::span(account.data)
-                .subspan(AccountSize::kEmail + AccountSize::kUsername +
-                             AccountSize::kPassword,
-                         AccountSize::kExtra)) {
+      email(account.data.Bytes().first(AccountSize::kEmail)),
+      user_name(account.data.Bytes().subspan(AccountSize::kEmail,
+                                             AccountSize::kUsername)),
+      password(account.data.Bytes().subspan(
+          AccountSize::kEmail + AccountSize::kUsername,
+          AccountSize::kPassword)),
+      extra(account.data.Bytes().subspan(
+          AccountSize::kEmail + AccountSize::kUsername + AccountSize::kPassword,
+          AccountSize::kExtra)) {
 }
 
 void AccountView::Clear() noexcept {

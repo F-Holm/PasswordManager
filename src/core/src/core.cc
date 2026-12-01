@@ -368,6 +368,7 @@ bool Core::Encode(const Key& key, const AccountPlain& account,
                   AccountBinary& out) {
   out.SetZero();
   out.uid = uid;
+  out.data = SecureBuffer(AccountSize::kData);
 
   std::memcpy(out.description.data(), account.description.data(),
               out.description.size());
@@ -393,20 +394,23 @@ bool Core::Encode(const Key& key, const AccountPlain& account,
       Crypto::Encrypt(key.data(), out.iv_description.data(),
                       AccountAad(kDescriptionAad, out.uid),
                       std::span(out.description), out.tag_description.data());
-  const bool data_ok = Crypto::Encrypt(
-      key.data(), out.iv_data.data(), AccountAad(kDataAad, out.uid),
-      std::span(out.data), out.tag_data.data());
+  const bool data_ok = Crypto::Encrypt(key.data(), out.iv_data.data(),
+                                       AccountAad(kDataAad, out.uid),
+                                       out.data.Bytes(), out.tag_data.data());
   return description_ok && data_ok;
 }
 
 bool Core::Decode(const Key& key, AccountBinary& binary, AccountPlain& out) {
+  if (binary.data.Size() != AccountSize::kData) {
+    return false;
+  }
   const bool description_ok = Crypto::Decrypt(
       key.data(), binary.iv_description.data(),
       AccountAad(kDescriptionAad, binary.uid), std::span(binary.description),
       binary.tag_description.data());
   const bool data_ok = Crypto::Decrypt(
       key.data(), binary.iv_data.data(), AccountAad(kDataAad, binary.uid),
-      std::span(binary.data), binary.tag_data.data());
+      binary.data.Bytes(), binary.tag_data.data());
   if (!description_ok || !data_ok) {
     return false;
   }

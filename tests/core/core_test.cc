@@ -406,7 +406,7 @@ TEST_F(CoreTest, EditingDrawsFreshIvs) {
   EXPECT_EQ(before->uid, after->uid);
   EXPECT_NE(before->iv_description, after->iv_description);
   EXPECT_NE(before->iv_data, after->iv_data);
-  EXPECT_NE(before->data, after->data);
+  EXPECT_FALSE(std::ranges::equal(before->data.Bytes(), after->data.Bytes()));
 }
 
 TEST(CoreStatusTest, EveryStatusHasAName) {
@@ -453,7 +453,9 @@ TEST_F(CoreTest, CreateRefusesFileWithAccountsButNoMeta) {
   {
     DB db;
     ASSERT_TRUE(db.Open(test_file));
-    ASSERT_EQ(db.AddAccount(AccountBinary{}), DBStatus::kOk);
+    AccountBinary account{};
+    account.data = SecureBuffer(1);  // The column is NOT NULL.
+    ASSERT_EQ(db.AddAccount(account), DBStatus::kOk);
   }
   Core core;
   EXPECT_EQ(core.Create(test_file, kPassword, kTestKdf),

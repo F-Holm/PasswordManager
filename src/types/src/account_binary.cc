@@ -7,7 +7,7 @@ void AccountBinary::SetZero() noexcept {
   revision = 0;
   Crypto::SecureClear(uid);
   Crypto::SecureClear(description);
-  Crypto::SecureClear(data);
+  data.Reset();
   Crypto::SecureClear(iv_description);
   Crypto::SecureClear(iv_data);
   Crypto::SecureClear(tag_description);

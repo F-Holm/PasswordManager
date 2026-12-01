@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -10,7 +11,9 @@
 #include <fstream>
 #include <thread>
 
+#include "crypto/secure_buffer.h"
 #include "types/account_binary.h"
+#include "types/account_size.h"
 #include "types/vault_meta.h"
 
 namespace {
@@ -21,7 +24,8 @@ AccountBinary MakeAccount(std::byte marker, std::byte uid_marker) {
   AccountBinary account;
   account.uid.fill(uid_marker);
   account.description.fill(marker);
-  account.data.fill(marker);
+  account.data = SecureBuffer(AccountSize::kData);
+  std::ranges::fill(account.data.Bytes(), marker);
   account.iv_description.fill(marker);
   account.iv_data.fill(marker);
   account.tag_description.fill(marker);
@@ -134,9 +138,46 @@ TEST_F(DBTest, AddAndGetAccount) {
   EXPECT_EQ(std::memcmp(fetched->description.data(), account.description.data(),
                         account.description.size()),
             0);
-  EXPECT_EQ(std::memcmp(fetched->data.data(), account.data.data(),
-                        account.data.size()),
-            0);
+  EXPECT_TRUE(std::ranges::equal(fetched->data.Bytes(), account.data.Bytes()));
+}
+
+TEST_F(DBTest, StoresDataOfAnyLength) {
+  DB db;
+  ASSERT_TRUE(db.Open(test_file));
+
+  AccountBinary small = MakeAccount(std::byte{0x01});
+  small.data = SecureBuffer(16);
+  std::ranges::fill(small.data.Bytes(), std::byte{0x01});
+  AccountBinary large = MakeAccount(std::byte{0x02});
+  large.data = SecureBuffer(AccountSize::kMaxData);
+  std::ranges::fill(large.data.Bytes(), std::byte{0x02});
+
+  std::int64_t small_id = -1;
+  std::int64_t large_id = -1;
+  ASSERT_EQ(db.AddAccount(small, &small_id), DBStatus::kOk);
+  ASSERT_EQ(db.AddAccount(large, &large_id), DBStatus::kOk);
+
+  const auto fetched_small = db.GetAccount(small_id);
+  ASSERT_TRUE(fetched_small.has_value());
+  EXPECT_TRUE(
+      std::ranges::equal(fetched_small->data.Bytes(), small.data.Bytes()));
+  const auto fetched_large = db.GetAccount(large_id);
+  ASSERT_TRUE(fetched_large.has_value());
+  EXPECT_TRUE(
+      std::ranges::equal(fetched_large->data.Bytes(), large.data.Bytes()));
+}
+
+TEST_F(DBTest, RejectsDataAboveMaxSizeOnRead) {
+  DB db;
+  ASSERT_TRUE(db.Open(test_file));
+
+  AccountBinary account = MakeAccount(std::byte{0x01});
+  account.data = SecureBuffer(AccountSize::kMaxData + 1);
+  std::int64_t id = -1;
+  ASSERT_EQ(db.AddAccount(account, &id), DBStatus::kOk);
+
+  EXPECT_EQ(db.GetAccount(id).error(), DBStatus::kError);
+  EXPECT_EQ(db.GetAllAccounts().error(), DBStatus::kError);
 }
 
 TEST_F(DBTest, GetMissingAccountReturnsNotFound) {
@@ -571,10 +612,10 @@ TEST_F(DBTest, GetAllAccountsReturnsEveryRowInOrder) {
   ASSERT_TRUE(accounts.has_value());
   ASSERT_EQ(accounts->size(), 2u);
   EXPECT_EQ((*accounts)[0].first, 2);  // The id of the second account added.
-  EXPECT_EQ((*accounts)[0].second.data[0], std::byte{0x02});
+  EXPECT_EQ((*accounts)[0].second.data.Bytes()[0], std::byte{0x02});
   EXPECT_EQ((*accounts)[0].second.uid[0], std::byte{0x02});
   EXPECT_EQ((*accounts)[1].first, 1);
-  EXPECT_EQ((*accounts)[1].second.data[0], std::byte{0x01});
+  EXPECT_EQ((*accounts)[1].second.data.Bytes()[0], std::byte{0x01});
 }
 
 TEST_F(DBTest, RunInTransactionCommitsOnSuccess) {
@@ -601,7 +642,7 @@ TEST_F(DBTest, RunInTransactionRollsBackEverythingOnFailure) {
             DBStatus::kError);
 
   EXPECT_EQ(db.Count().value(), 1u);
-  EXPECT_EQ(db.GetAccount(IdAt(db, 0))->data[0], std::byte{0x01});
+  EXPECT_EQ(db.GetAccount(IdAt(db, 0))->data.Bytes()[0], std::byte{0x01});
 }
 
 TEST_F(DBTest, RunInTransactionFailsWhenClosed) {
@@ -624,8 +665,8 @@ TEST_F(DBTest, AddAccountReportsItsId) {
   ASSERT_EQ(db.AddAccount(MakeAccount(std::byte{0x02}), &second),
             DBStatus::kOk);
   EXPECT_NE(first, second);
-  EXPECT_EQ(db.GetAccount(first)->data[0], std::byte{0x01});
-  EXPECT_EQ(db.GetAccount(second)->data[0], std::byte{0x02});
+  EXPECT_EQ(db.GetAccount(first)->data.Bytes()[0], std::byte{0x01});
+  EXPECT_EQ(db.GetAccount(second)->data.Bytes()[0], std::byte{0x02});
 }
 
 TEST_F(DBTest, IdsSurviveDeletesAndMoves) {
@@ -643,8 +684,8 @@ TEST_F(DBTest, IdsSurviveDeletesAndMoves) {
 
   // Each id still names the same account, wherever it ended up.
   EXPECT_EQ(db.GetAccount(a).error(), DBStatus::kNotFound);
-  EXPECT_EQ(db.GetAccount(b)->data[0], std::byte{0x0B});
-  EXPECT_EQ(db.GetAccount(c)->data[0], std::byte{0x0C});
+  EXPECT_EQ(db.GetAccount(b)->data.Bytes()[0], std::byte{0x0B});
+  EXPECT_EQ(db.GetAccount(c)->data.Bytes()[0], std::byte{0x0C});
 
   const auto index = db.GetAllIndex().value();
   ASSERT_EQ(index.size(), 2u);
@@ -703,7 +744,7 @@ TEST_F(DBTest, UpdateWithStaleRevisionReportsConflictAndChangesNothing) {
       DBStatus::kConflict);
 
   const auto stored = db.GetAccount(id);
-  EXPECT_EQ(stored->data[0], std::byte{0x02});
+  EXPECT_EQ(stored->data.Bytes()[0], std::byte{0x02});
   EXPECT_EQ(stored->revision, 1);
 }
 

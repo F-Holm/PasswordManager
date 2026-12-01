@@ -11,12 +11,14 @@ namespace {
 
 TEST(AccountViewTest, ConstructorCorrectlyMapsOffsets) {
   AccountBinary binary;
+  binary.data = SecureBuffer(AccountSize::kData);
 
   binary.description[0] = std::byte{0xDE};
 
-  binary.data[0] = std::byte{0xE1};
-  binary.data[AccountSize::kEmail] = std::byte{0x02};
-  binary.data[AccountSize::kEmail + AccountSize::kUsername] = std::byte{0x03};
+  binary.data.Bytes()[0] = std::byte{0xE1};
+  binary.data.Bytes()[AccountSize::kEmail] = std::byte{0x02};
+  binary.data.Bytes()[AccountSize::kEmail + AccountSize::kUsername] =
+      std::byte{0x03};
 
   AccountView view(binary);
 
@@ -24,20 +26,23 @@ TEST(AccountViewTest, ConstructorCorrectlyMapsOffsets) {
   EXPECT_EQ(view.description[0], std::byte{0xDE});
   EXPECT_EQ(view.description.size(), AccountSize::kDescription);
 
-  EXPECT_EQ(view.email.data(), binary.data.data());
+  EXPECT_EQ(view.email.data(), binary.data.Bytes().data());
   EXPECT_EQ(view.email[0], std::byte{0xE1});
   EXPECT_EQ(view.email.size(), AccountSize::kEmail);
 
-  EXPECT_EQ(view.user_name.data(), binary.data.data() + AccountSize::kEmail);
+  EXPECT_EQ(view.user_name.data(),
+            binary.data.Bytes().data() + AccountSize::kEmail);
   EXPECT_EQ(view.user_name[0], std::byte{0x02});
 
-  EXPECT_EQ(view.password.data(),
-            binary.data.data() + AccountSize::kEmail + AccountSize::kUsername);
+  EXPECT_EQ(view.password.data(), binary.data.Bytes().data() +
+                                      AccountSize::kEmail +
+                                      AccountSize::kUsername);
   EXPECT_EQ(view.password[0], std::byte{0x03});
 }
 
 TEST(AccountViewTest, ClearSetsSpansToNull) {
   AccountBinary binary;
+  binary.data = SecureBuffer(AccountSize::kData);
   AccountView view(binary);
 
   ASSERT_NE(view.description.data(), nullptr);
@@ -56,6 +61,7 @@ TEST(AccountViewTest, ClearSetsSpansToNull) {
 
 TEST(AccountViewTest, DestructorInvalidatesViewButPreservesBinary) {
   AccountBinary binary;
+  binary.data = SecureBuffer(AccountSize::kData);
   std::memset(binary.description.data(), 0x42, AccountSize::kDescription);
 
   {
