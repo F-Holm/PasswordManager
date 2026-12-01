@@ -1,5 +1,6 @@
 add_library(types STATIC
     src/account_binary.cc
+    src/account_fields.cc
     src/account_index.cc
     src/account_view.cc
 )
