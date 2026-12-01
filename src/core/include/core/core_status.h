@@ -30,6 +30,9 @@ enum class CoreStatus : std::int32_t {
   kCorrupted = 8,
   // Any other failure (I/O error, out of memory, ...).
   kError = 9,
+  // A caller-provided output buffer is too small; the size it needs was
+  // reported instead.
+  kBufferTooSmall = 10,
 };
 
 // Stable, human-readable name of `status` (e.g. "not found").

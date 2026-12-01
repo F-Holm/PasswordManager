@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-#include "types/account_view.h"
+#include "types/account_fields.h"
 
 namespace {
 
@@ -81,6 +81,8 @@ std::string_view ToString(CoreStatus status) noexcept {
       return "already exists";
     case CoreStatus::kCorrupted:
       return "corrupted";
+    case CoreStatus::kBufferTooSmall:
+      return "buffer too small";
     case CoreStatus::kError:
       break;
   }
@@ -90,10 +92,7 @@ std::string_view ToString(CoreStatus status) noexcept {
 void AccountPlain::SetZero() noexcept {
   revision = 0;
   Crypto::SecureClear(std::as_writable_bytes(std::span(description)));
-  Crypto::SecureClear(std::as_writable_bytes(std::span(email)));
-  Crypto::SecureClear(std::as_writable_bytes(std::span(username)));
-  Crypto::SecureClear(std::as_writable_bytes(std::span(password)));
-  Crypto::SecureClear(std::as_writable_bytes(std::span(extra)));
+  fields.Clear();
 }
 
 AccountPlain::~AccountPlain() noexcept {
@@ -290,11 +289,12 @@ CoreStatus Core::ChangeMasterPassword(
       if (!Decode(old_key, binary, plain)) {
         return fail(CoreStatus::kCorrupted);
       }
+      // Encode resets `binary`, revision included, so read both first.
       const auto uid = binary.uid;
+      const std::int64_t revision = binary.revision;
       if (!Encode(new_key, plain, uid, binary)) {
         return fail(CoreStatus::kError);
       }
-      const std::int64_t revision = binary.revision;
       const DBStatus update = db_.UpdateAccount(id, revision, binary);
       if (update != DBStatus::kOk) {
         return fail(FromDBStatus(update));
@@ -371,14 +371,8 @@ bool Core::Encode(const Key& key, const AccountPlain& account,
 
   std::memcpy(out.description.data(), account.description.data(),
               out.description.size());
-
-  const AccountView view(out);
-  std::memcpy(view.email.data(), account.email.data(), view.email.size());
-  std::memcpy(view.user_name.data(), account.username.data(),
-              view.user_name.size());
-  std::memcpy(view.password.data(), account.password.data(),
-              view.password.size());
-  std::memcpy(view.extra.data(), account.extra.data(), view.extra.size());
+  // Padded, so the ciphertext size does not tell how many fields there are.
+  account.fields.Serialize(out.data);
 
   // AES-GCM requires the (key, IV) pair to never repeat, so every encryption
   // draws brand new IVs from the OS CSPRNG rather than reusing or deriving
@@ -393,32 +387,33 @@ bool Core::Encode(const Key& key, const AccountPlain& account,
       Crypto::Encrypt(key.data(), out.iv_description.data(),
                       AccountAad(kDescriptionAad, out.uid),
                       std::span(out.description), out.tag_description.data());
-  const bool data_ok = Crypto::Encrypt(
-      key.data(), out.iv_data.data(), AccountAad(kDataAad, out.uid),
-      std::span(out.data), out.tag_data.data());
+  const bool data_ok = Crypto::Encrypt(key.data(), out.iv_data.data(),
+                                       AccountAad(kDataAad, out.uid),
+                                       out.data.Bytes(), out.tag_data.data());
   return description_ok && data_ok;
 }
 
 bool Core::Decode(const Key& key, AccountBinary& binary, AccountPlain& out) {
+  // Reject sizes Encode never writes before spending a decryption on them.
+  if (!IsValidPaddedSize(binary.data.Size())) {
+    return false;
+  }
   const bool description_ok = Crypto::Decrypt(
       key.data(), binary.iv_description.data(),
       AccountAad(kDescriptionAad, binary.uid), std::span(binary.description),
       binary.tag_description.data());
   const bool data_ok = Crypto::Decrypt(
       key.data(), binary.iv_data.data(), AccountAad(kDataAad, binary.uid),
-      std::span(binary.data), binary.tag_data.data());
+      binary.data.Bytes(), binary.tag_data.data());
   if (!description_ok || !data_ok) {
     return false;
   }
 
+  if (!AccountFields::Parse(binary.data.Bytes(), out.fields)) {
+    return false;
+  }
   std::memcpy(out.description.data(), binary.description.data(),
               out.description.size());
-
-  const AccountView view(binary);
-  std::memcpy(out.email.data(), view.email.data(), out.email.size());
-  std::memcpy(out.username.data(), view.user_name.data(), out.username.size());
-  std::memcpy(out.password.data(), view.password.data(), out.password.size());
-  std::memcpy(out.extra.data(), view.extra.data(), out.extra.size());
   return true;
 }
 

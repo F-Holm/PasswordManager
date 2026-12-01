@@ -32,15 +32,26 @@ extern "C" {
 // plain enums that C++-only checks would rather see modernized.
 // NOLINTBEGIN(modernize-use-using,modernize-avoid-c-arrays,performance-enum-size)
 
-// Field capacities, in bytes, so bindings can size their own buffers without
+// Capacities, in bytes, so bindings can size their own buffers without
 // depending on the C++ headers. core_interface.cc checks that they match
 // AccountSize.
 enum {
   kCoreDescriptionSize = 128,
-  kCoreEmailSize = 256,
-  kCoreUsernameSize = 128,
-  kCorePasswordSize = 256,
-  kCoreExtraSize = 1024
+  kCoreFieldNameSize = 64,
+  kCoreMaxFieldValueSize = 65536
+};
+
+// What kind of value an account field holds (see FieldType in
+// types/account_fields.h). Every value is a secret whatever its type. A
+// field may come back with a type not listed here, written by a newer
+// program: show it as text, and keep its type when saving it again.
+typedef uint8_t CoreFieldType;
+enum {
+  kCoreFieldText = 0,
+  kCoreFieldEmail = 1,
+  kCoreFieldUrl = 2,
+  kCoreFieldNote = 3,
+  kCoreFieldTotp = 4
 };
 
 // Result codes. Same values as CoreStatus in core/core_status.h.
@@ -55,10 +66,18 @@ enum {
   kCoreInvalidArgument = 6,
   kCoreAlreadyExists = 7,
   kCoreCorrupted = 8,
-  kCoreError = 9
+  kCoreError = 9,
+  kCoreBufferTooSmall = 10
 };
 
 typedef struct CoreSession CoreSession;
+
+// An account being written: a description plus any number of fields, built
+// up with the CoreDraft* functions and then passed to CoreAddAccount or
+// CoreEditAccount. Opaque, like CoreSession: created by CoreDraftNew and
+// destroyed by CoreDraftFree. Its contents are wiped when it is cleared or
+// freed.
+typedef struct CoreAccountDraft CoreAccountDraft;
 
 // Argon2id cost parameters used to derive a new vault's master key:
 // memory in KiB (at least 8 per lane), passes and lanes (at least 1 each).
@@ -71,18 +90,15 @@ typedef struct CoreKdfParams {
 // The parameters CoreCreate uses when given NULL (64 MiB, 3 passes, 4 lanes).
 CoreKdfParams CoreDefaultKdfParams(void);
 
-// Flat, fixed-size plaintext account record used at the C boundary. Every
-// array is NUL-padded; unused trailing bytes are zero.
-typedef struct CoreAccount {
-  // Revision the account was read at (filled in by CoreGetAccount, ignored
-  // by CoreAddAccount); pass it back to CoreEditAccount.
+// What CoreGetAccount reports about the account it loads; its fields are
+// then read one by one with CoreGetAccountField.
+typedef struct CoreAccountHeader {
+  // Revision the account was read at; pass it back to CoreEditAccount.
   int64_t revision;
+  // NUL-padded; not NUL-terminated if it takes the whole array.
   char description[kCoreDescriptionSize];
-  char email[kCoreEmailSize];
-  char username[kCoreUsernameSize];
-  char password[kCorePasswordSize];
-  char extra[kCoreExtraSize];
-} CoreAccount;
+  size_t field_count;
+} CoreAccountHeader;
 
 // A single entry of the account index: the account's stable id (used to
 // address it in every call), its position in the list and its decrypted
@@ -105,7 +121,7 @@ typedef struct CorePasswordOptions {
   bool exclude_ambiguous;
 } CorePasswordOptions;
 
-enum { kCoreMaxGeneratedPasswordLength = kCorePasswordSize - 1 };
+enum { kCoreMaxGeneratedPasswordLength = 255 };
 
 // Writes a random password plus a terminating NUL into the `out_size` bytes
 // at `out`, with at least one character of every enabled class. Needs no
@@ -162,20 +178,41 @@ bool CoreIsOpen(const CoreSession* session);
 // Accounts are addressed by their stable id (CoreAccountEntry::id), which
 // never changes and is never reused.
 
-// Encrypts and appends `account` as a new entry and writes its id to
+// Creates an empty draft. Returns NULL only if memory is exhausted.
+CoreAccountDraft* CoreDraftNew(void);
+// Wipes and frees `draft`. `draft` may be NULL.
+void CoreDraftFree(CoreAccountDraft* draft);
+// Wipes the description and removes every field, so the draft can be reused.
+void CoreDraftClear(CoreAccountDraft* draft);
+// Sets the description to the `description_size` bytes at `description`
+// (not necessarily NUL-terminated). kCoreInvalidArgument if it is longer
+// than kCoreDescriptionSize.
+CoreResult CoreDraftSetDescription(CoreAccountDraft* draft,
+                                   const char* description,
+                                   size_t description_size);
+// Appends a field. Neither `name` nor `value` needs to be NUL-terminated,
+// and `value` may hold any bytes. kCoreInvalidArgument if the name is longer
+// than kCoreFieldNameSize or contains a NUL byte, if the value is longer
+// than kCoreMaxFieldValueSize, or if the account would grow past its
+// maximum size (1 MiB in total).
+CoreResult CoreDraftAddField(CoreAccountDraft* draft, CoreFieldType type,
+                             const char* name, size_t name_size,
+                             const char* value, size_t value_size);
+
+// Encrypts and appends `draft` as a new account and writes its id to
 // *out_id unless `out_id` is NULL.
-CoreResult CoreAddAccount(CoreSession* session, const CoreAccount* account,
+CoreResult CoreAddAccount(CoreSession* session, const CoreAccountDraft* draft,
                           int64_t* out_id);
 // Passed as `expected_revision` to CoreEditAccount to skip the check.
 enum { kCoreAnyRevision = -1 };
 
-// Encrypts and overwrites the account `id`, provided it is still at
-// `expected_revision` (normally account->revision as read by
-// CoreGetAccount). kCoreConflict, with nothing written, if someone else
-// changed it in the meantime.
+// Encrypts and overwrites the account `id` with `draft`, provided it is
+// still at `expected_revision` (normally the revision CoreGetAccount
+// reported). kCoreConflict, with nothing written, if someone else changed it
+// in the meantime.
 CoreResult CoreEditAccount(CoreSession* session, int64_t id,
                            int64_t expected_revision,
-                           const CoreAccount* account);
+                           const CoreAccountDraft* draft);
 // Deletes the account `id`, shifting later positions down.
 CoreResult CoreRemoveAccount(CoreSession* session, int64_t id);
 // Moves the account `id` to `to_position` (0-based).
@@ -210,10 +247,25 @@ CoreResult CoreCount(CoreSession* session, size_t* out_count);
 // Rebuilds the vault file to reclaim the space of deleted accounts.
 CoreResult CoreCompact(CoreSession* session);
 
-// Decrypts the account `id` and copies it into *out_account, replacing
-// whatever account was previously loaded in this session.
+// Decrypts and loads the account `id`, replacing whatever account was
+// previously loaded in this session, and writes its revision, description
+// and number of fields to *out_header.
 CoreResult CoreGetAccount(CoreSession* session, int64_t id,
-                          CoreAccount* out_account);
+                          CoreAccountHeader* out_header);
+// Reads the `field_index`-th (0-based) field of the loaded account: its type
+// to *out_type, its name (NUL-padded, not NUL-terminated if it takes all
+// kCoreFieldNameSize bytes) to `out_name`, and its value (not
+// NUL-terminated) to the first *out_value_size bytes of `out_value`.
+//
+// If `value_capacity` is smaller than the value, only *out_value_size is
+// written and kCoreBufferTooSmall is returned: call again with a buffer of
+// that size. `out_value` may be NULL if `value_capacity` is 0. kCoreNotFound
+// if no account is loaded or `field_index` is out of range.
+CoreResult CoreGetAccountField(const CoreSession* session, size_t field_index,
+                               CoreFieldType* out_type,
+                               char out_name[kCoreFieldNameSize],
+                               char* out_value, size_t value_capacity,
+                               size_t* out_value_size);
 void CoreClearAccount(CoreSession* session);
 
 // NOLINTEND(modernize-use-using,modernize-avoid-c-arrays,performance-enum-size)

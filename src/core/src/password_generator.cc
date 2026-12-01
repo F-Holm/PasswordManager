@@ -13,7 +13,7 @@
 #include "crypto/crypto.h"
 #include "types/account_size.h"
 
-static_assert(kMaxGeneratedPasswordLength == AccountSize::kPassword - 1);
+static_assert(kMaxGeneratedPasswordLength <= AccountSize::kMaxFieldValue);
 
 namespace {
 

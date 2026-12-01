@@ -27,8 +27,20 @@ AccountPlain MakeAccount(std::string_view description,
                          std::string_view password) {
   AccountPlain account;
   EXPECT_TRUE(SetAccountField(account.description, description));
-  EXPECT_TRUE(SetAccountField(account.password, password));
+  EXPECT_TRUE(account.fields.Append(FieldType::kText, "Password", password));
   return account;
+}
+
+// Value of the first field named `name`, or "" if there is none.
+std::string_view FieldValue(const AccountPlain& account,
+                            std::string_view name) {
+  for (std::size_t i = 0; i < account.fields.Size(); ++i) {
+    const FieldView field = account.fields.Get(i);
+    if (field.name == name) {
+      return field.value;
+    }
+  }
+  return {};
 }
 
 class ConcurrencyTest : public ::testing::Test {
@@ -131,7 +143,7 @@ TEST_F(ConcurrencyTest, ConcurrentEditsNeverLoseAnUpdate) {
         return;
       }
       const int value =
-          std::stoi(std::string(GetAccountField((*account)->password)));
+          std::stoi(std::string(FieldValue(*(*account), "Password")));
       const std::int64_t revision = (*account)->revision;
       const CoreStatus status = core.EditAccount(
           id, revision, MakeAccount("counter", std::to_string(value + 1)));
@@ -149,7 +161,7 @@ TEST_F(ConcurrencyTest, ConcurrentEditsNeverLoseAnUpdate) {
   ASSERT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kOk);
   const auto account = core.GetAccount(id);
   ASSERT_TRUE(account.has_value());
-  EXPECT_EQ(GetAccountField((*account)->password),
+  EXPECT_EQ(FieldValue(*(*account), "Password"),
             std::to_string(kThreads * kIncrements));
   EXPECT_EQ((*account)->revision, kThreads * kIncrements);
 }

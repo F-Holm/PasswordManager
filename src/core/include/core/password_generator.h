@@ -19,8 +19,8 @@ struct PasswordOptions {
   bool exclude_ambiguous = false;
 };
 
-// Longest password that still fits, NUL-terminated, in an account's
-// password field.
+// Longest password the generator produces. It always fits in an account
+// field value.
 inline constexpr std::size_t kMaxGeneratedPasswordLength = 255;
 
 // Writes a random password of `options.length` characters followed by a NUL

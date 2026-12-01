@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "crypto/crypto.h"
+#include "crypto/secure_buffer.h"
 #include "types/account_size.h"
 
 struct AccountBinary {
@@ -13,12 +14,21 @@ struct AccountBinary {
   std::int64_t revision = 0;
   std::array<std::byte, AccountSize::kUid> uid;
   std::array<std::byte, AccountSize::kDescription> description;
-  std::array<std::byte, AccountSize::kData> data;
+  // Encrypted account data. Its length is not fixed, so it lives on the
+  // heap and AccountBinary is move-only.
+  SecureBuffer data;
   std::array<std::byte, Crypto::Size::kIv> iv_description;
   std::array<std::byte, Crypto::Size::kIv> iv_data;
   std::array<std::byte, Crypto::Size::kTag> tag_description;
   std::array<std::byte, Crypto::Size::kTag> tag_data;
 
+  AccountBinary() noexcept = default;
+  AccountBinary(const AccountBinary&) = delete;
+  AccountBinary& operator=(const AccountBinary&) = delete;
+  AccountBinary(AccountBinary&&) noexcept = default;
+  AccountBinary& operator=(AccountBinary&&) noexcept = default;
+
+  // Wipes every field and releases `data`.
   void SetZero() noexcept;
   ~AccountBinary() noexcept;
 };

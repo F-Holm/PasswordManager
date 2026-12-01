@@ -5,6 +5,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <utility>
+
+#include "crypto/secure_buffer.h"
 
 namespace {
 
@@ -18,7 +21,8 @@ TEST(AccountBinaryTest, SetZeroClearsAllFields) {
 
   std::memset(account.uid.data(), 0x99, account.uid.size());
   std::memset(account.description.data(), 0xAA, account.description.size());
-  std::memset(account.data.data(), 0xBB, account.data.size());
+  account.data = SecureBuffer(64);
+  std::memset(account.data.Bytes().data(), 0xBB, account.data.Size());
   std::memset(account.iv_description.data(), 0xCC,
               account.iv_description.size());
   std::memset(account.iv_data.data(), 0xDD, account.iv_data.size());
@@ -31,7 +35,7 @@ TEST(AccountBinaryTest, SetZeroClearsAllFields) {
   EXPECT_TRUE(IsBufferZeroed(account.uid.data(), account.uid.size()));
   EXPECT_TRUE(
       IsBufferZeroed(account.description.data(), account.description.size()));
-  EXPECT_TRUE(IsBufferZeroed(account.data.data(), account.data.size()));
+  EXPECT_TRUE(account.data.Empty());
   EXPECT_TRUE(IsBufferZeroed(account.iv_description.data(),
                              account.iv_description.size()));
   EXPECT_TRUE(IsBufferZeroed(account.iv_data.data(), account.iv_data.size()));
@@ -45,14 +49,26 @@ TEST(AccountBinaryTest, DestructorImplicitlyCallsSetZero) {
   {
     AccountBinary* account = new (raw_mem) AccountBinary();
 
-    std::memset(account->data.data(), 0x42, account->data.size());
-    ASSERT_FALSE(IsBufferZeroed(account->data.data(), account->data.size()));
+    std::memset(account->description.data(), 0x42, account->description.size());
+    account->data = SecureBuffer(64);
 
     account->~AccountBinary();
   }
 
   EXPECT_TRUE(IsBufferZeroed(reinterpret_cast<const std::byte*>(raw_mem),
                              sizeof(raw_mem)));
+}
+
+TEST(AccountBinaryTest, MoveTransfersData) {
+  AccountBinary source;
+  source.data = SecureBuffer(8);
+  source.data.Bytes()[0] = std::byte{0x5A};
+
+  const AccountBinary moved(std::move(source));
+  ASSERT_EQ(moved.data.Size(), 8U);
+  EXPECT_EQ(moved.data.Bytes()[0], std::byte{0x5A});
+  // NOLINTNEXTLINE(bugprone-use-after-move): checking the moved-from state.
+  EXPECT_TRUE(source.data.Empty());
 }
 
 }  // namespace

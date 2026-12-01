@@ -11,16 +11,20 @@ int CoreCHeaderSmokeTest(void);
 int CoreCHeaderSmokeTest(void) {
   /* Sizes are compile-time constants usable for C array bounds. */
   char description[kCoreDescriptionSize];
-  CoreAccount account;
+  char name[kCoreFieldNameSize];
+  CoreAccountHeader header;
   CoreAccountEntry entry;
   CoreKdfParams params;
+  CoreFieldType type = kCoreFieldText;
+  size_t value_size = 0;
 
   memset(description, 0, sizeof description);
-  memset(&account, 0, sizeof account);
+  memset(name, 0, sizeof name);
+  memset(&header, 0, sizeof header);
   memset(&entry, 0, sizeof entry);
   params = CoreDefaultKdfParams();
 
-  if (sizeof account.description != sizeof description) {
+  if (sizeof header.description != sizeof description) {
     return 1;
   }
   /* Null arguments must fail safely from C as well. */
@@ -33,9 +37,18 @@ int CoreCHeaderSmokeTest(void) {
   if (CoreIsOpen(NULL)) {
     return 3;
   }
-  if (CoreAddAccount(NULL, &account, NULL) != kCoreInvalidArgument) {
+  if (CoreAddAccount(NULL, NULL, NULL) != kCoreInvalidArgument) {
     return 4;
   }
+  if (CoreGetAccountField(NULL, 0, &type, name, NULL, 0, &value_size) !=
+      kCoreInvalidArgument) {
+    return 7;
+  }
+  if (CoreDraftAddField(NULL, kCoreFieldNote, "n", 1, "v", 1) !=
+      kCoreInvalidArgument) {
+    return 8;
+  }
+  CoreDraftFree(NULL);
   if (CoreResultName(kCoreOk) == NULL) {
     return 5;
   }
