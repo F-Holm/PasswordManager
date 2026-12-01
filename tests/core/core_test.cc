@@ -821,6 +821,28 @@ TEST_F(CoreChangePasswordTest, ReencryptsAccountsOfEverySize) {
   EXPECT_EQ(FieldValue(*Fetch(core, IdAt(0)), "Password"), "pw1");
 }
 
+TEST_F(CoreChangePasswordTest, WorksAfterAccountsWereEdited) {
+  Core core;
+  Populate(core);
+  // Editing bumps the revision; the re-encryption must expect the current
+  // one instead of 0.
+  ASSERT_EQ(core.EditAccount(IdAt(0), Core::kAnyRevision,
+                             MakeAccount("bank", "e1", "u1", "edited", "x1")),
+            CoreStatus::kOk);
+  ASSERT_EQ(core.EditAccount(IdAt(0), Core::kAnyRevision,
+                             MakeAccount("bank", "e1", "u1", "edited2", "x1")),
+            CoreStatus::kOk);
+
+  ASSERT_EQ(core.ChangeMasterPassword(kPassword, kNewPassword),
+            CoreStatus::kOk);
+  core.Close();
+  ASSERT_EQ(core.Unlock(test_file, kNewPassword), CoreStatus::kOk);
+  const AccountPlain* fetched = Fetch(core, IdAt(0));
+  ASSERT_NE(fetched, nullptr);
+  EXPECT_EQ(FieldValue(*fetched, "Password"), "edited2");
+  EXPECT_EQ(fetched->revision, 3);
+}
+
 TEST_F(CoreChangePasswordTest, BumpsKeyEpochAndRenewsSalt) {
   Core core;
   Populate(core);

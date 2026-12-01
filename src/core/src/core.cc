@@ -289,11 +289,12 @@ CoreStatus Core::ChangeMasterPassword(
       if (!Decode(old_key, binary, plain)) {
         return fail(CoreStatus::kCorrupted);
       }
+      // Encode resets `binary`, revision included, so read both first.
       const auto uid = binary.uid;
+      const std::int64_t revision = binary.revision;
       if (!Encode(new_key, plain, uid, binary)) {
         return fail(CoreStatus::kError);
       }
-      const std::int64_t revision = binary.revision;
       const DBStatus update = db_.UpdateAccount(id, revision, binary);
       if (update != DBStatus::kOk) {
         return fail(FromDBStatus(update));
