@@ -14,6 +14,7 @@
 #include "core/core.h"
 #include "core/core_status.h"
 #include "core/password_generator.h"
+#include "core/process_hardening.h"
 #include "crypto/crypto.h"
 #include "crypto/secure_allocator.h"
 #include "types/account_fields.h"
@@ -121,6 +122,10 @@ const char* CoreResultName(CoreResult result) {
     default:
       return "unknown";
   }
+}
+
+CoreResult CoreHardenProcess(void) {
+  return ToResult(HardenProcess());
 }
 
 CoreSession* CoreNew(void) {
