@@ -148,6 +148,11 @@ CoreSession* CoreNew(void);
 // `session` may be NULL.
 void CoreFree(CoreSession* session);
 
+// Master passwords passed to CoreCreate, CoreUnlock and
+// CoreChangeMasterPassword are only read during the call and never kept:
+// the caller owns those buffers and should wipe them as soon as the call
+// returns.
+//
 // Creates a new vault at `db_path` (a NUL-terminated path) protected by the
 // `password_size` bytes at `password` (not necessarily NUL-terminated) and
 // leaves it open in `session`. `kdf_params` may be NULL to use
