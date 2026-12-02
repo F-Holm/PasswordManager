@@ -1,16 +1,16 @@
 #pragma once
 
 #include <cstddef>
-#include <memory>
 #include <span>
 
 // Heap buffer for secrets whose size is only known at run time.
 //
-// The memory is reserved once, zero-initialized, and never grows: growing
-// would copy the contents to a new block and leave the old one behind
-// unwiped. It is wiped with Crypto::SecureClear whenever it is released (on
-// Reset, on destruction and before being overwritten by a move), so no
-// plaintext outlives the buffer. Move-only, so a secret is never silently
+// The memory comes from Crypto::SecureAlloc (locked out of swap when the OS
+// allows it, between guard pages), is reserved once, zero-initialized, and
+// never grows: growing would copy the contents to a new block and leave the
+// old one behind unwiped. It is wiped whenever it is released (on Reset, on
+// destruction and before being overwritten by a move), so no plaintext
+// outlives the buffer. Move-only, so a secret is never silently
 // duplicated; a moved-from buffer is empty.
 class SecureBuffer {
  public:
@@ -33,7 +33,7 @@ class SecureBuffer {
   void Reset() noexcept;
 
  private:
-  // A dynamically sized array is the point of this class.
-  std::unique_ptr<std::byte[]> data_;  // NOLINT(modernize-avoid-c-arrays)
+  // Owned; from Crypto::SecureAlloc, released with Crypto::SecureFree.
+  std::byte* data_ = nullptr;
   std::size_t size_ = 0;
 };
