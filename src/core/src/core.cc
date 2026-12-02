@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "types/account_fields.h"
@@ -149,17 +150,15 @@ CoreStatus Core::Create(std::string_view db_path,
     return CoreStatus::kError;
   }
 
-  Key key{};
-  if (!DeriveKey(master_password, meta, key)) {
+  SecureBuffer key = NewKey();
+  if (!DeriveKey(master_password, meta, View(key))) {
     return CoreStatus::kInvalidArgument;
   }
-  if (!SealVerifier(key, meta)) {
-    Crypto::SecureClear(key);
+  if (!SealVerifier(View(key), meta)) {
     return CoreStatus::kError;
   }
 
   if (!db_.Open(db_path)) {
-    Crypto::SecureClear(key);
     return CoreStatus::kError;
   }
 
@@ -176,14 +175,11 @@ CoreStatus Core::Create(std::string_view db_path,
   }
 
   if (status != CoreStatus::kOk) {
-    Crypto::SecureClear(key);
     db_.Close();
     return status;
   }
 
-  master_key_ = key;
-  Crypto::SecureClear(key);
-  has_key_ = true;
+  master_key_ = std::move(key);
   key_epoch_ = meta.key_epoch;
   SnapshotDataVersion();
   return CoreStatus::kOk;
@@ -211,20 +207,17 @@ CoreStatus Core::Unlock(std::string_view db_path,
     return CoreStatus::kCorrupted;
   }
 
-  Key key{};
-  if (!DeriveKey(master_password, *meta, key)) {
+  SecureBuffer key = NewKey();
+  if (!DeriveKey(master_password, *meta, View(key))) {
     db_.Close();
     return CoreStatus::kCorrupted;
   }
-  if (!CheckVerifier(key, *meta)) {
-    Crypto::SecureClear(key);
+  if (!CheckVerifier(View(key), *meta)) {
     db_.Close();
     return CoreStatus::kWrongPassword;
   }
 
-  master_key_ = key;
-  Crypto::SecureClear(key);
-  has_key_ = true;
+  master_key_ = std::move(key);
   key_epoch_ = meta->key_epoch;
   SnapshotDataVersion();
   return CoreStatus::kOk;
@@ -247,8 +240,8 @@ CoreStatus Core::ChangeMasterPassword(
   // and committing the re-encrypted ones. `result` carries the precise
   // reason when the body aborts.
   CoreStatus result = CoreStatus::kOk;
-  Key old_key{};
-  Key new_key{};
+  SecureBuffer old_key = NewKey();
+  SecureBuffer new_key = NewKey();
   VaultMeta new_meta;
 
   const auto fail = [&result](CoreStatus status) {
@@ -262,8 +255,8 @@ CoreStatus Core::ChangeMasterPassword(
       return fail(FromDBStatus(meta.error()));
     }
 
-    if (!DeriveKey(current_password, *meta, old_key) ||
-        !CheckVerifier(old_key, *meta)) {
+    if (!DeriveKey(current_password, *meta, View(old_key)) ||
+        !CheckVerifier(View(old_key), *meta)) {
       return fail(CoreStatus::kWrongPassword);
     }
 
@@ -273,10 +266,10 @@ CoreStatus Core::ChangeMasterPassword(
     if (!Crypto::RandomBytes(new_meta.kdf_salt)) {
       return fail(CoreStatus::kError);
     }
-    if (!DeriveKey(new_password, new_meta, new_key)) {
+    if (!DeriveKey(new_password, new_meta, View(new_key))) {
       return fail(CoreStatus::kInvalidArgument);
     }
-    if (!SealVerifier(new_key, new_meta)) {
+    if (!SealVerifier(View(new_key), new_meta)) {
       return fail(CoreStatus::kError);
     }
 
@@ -284,15 +277,16 @@ CoreStatus Core::ChangeMasterPassword(
     if (!accounts.has_value()) {
       return fail(FromDBStatus(accounts.error()));
     }
+    // One guarded AccountPlain, reused (and overwritten) for every account.
+    const auto plain = MakeSecureUnique<AccountPlain>();
     for (auto& [id, binary] : *accounts) {
-      AccountPlain plain;
-      if (!Decode(old_key, binary, plain)) {
+      if (!Decode(View(old_key), binary, *plain)) {
         return fail(CoreStatus::kCorrupted);
       }
       // Encode resets `binary`, revision included, so read both first.
       const auto uid = binary.uid;
       const std::int64_t revision = binary.revision;
-      if (!Encode(new_key, plain, uid, binary)) {
+      if (!Encode(View(new_key), *plain, uid, binary)) {
         return fail(CoreStatus::kError);
       }
       const DBStatus update = db_.UpdateAccount(id, revision, binary);
@@ -308,26 +302,35 @@ CoreStatus Core::ChangeMasterPassword(
     return DBStatus::kOk;
   });
 
-  Crypto::SecureClear(old_key);
   if (db_status != DBStatus::kOk) {
-    Crypto::SecureClear(new_key);
     return result != CoreStatus::kOk ? result : FromDBStatus(db_status);
   }
 
-  master_key_ = new_key;
-  Crypto::SecureClear(new_key);
+  master_key_ = std::move(new_key);
   key_epoch_ = new_meta.key_epoch;
   ClearIndex();
   ClearAccount();
   return CoreStatus::kOk;
 }
 
+SecureBuffer Core::NewKey() {
+  return SecureBuffer(Crypto::Size::kKey);
+}
+
+Core::KeyView Core::View(const SecureBuffer& key) noexcept {
+  return key.Bytes().first<Crypto::Size::kKey>();
+}
+
+Core::MutableKeyView Core::View(SecureBuffer& key) noexcept {
+  return key.Bytes().first<Crypto::Size::kKey>();
+}
+
 bool Core::DeriveKey(std::string_view password, const VaultMeta& meta,
-                     Key& key) {
+                     MutableKeyView key) {
   return Crypto::Kdf(AsBytes(password), meta.kdf_salt, meta.kdf_params, key);
 }
 
-bool Core::SealVerifier(const Key& key, VaultMeta& meta) {
+bool Core::SealVerifier(KeyView key, VaultMeta& meta) {
   // The verifier plaintext is a fixed all-zero block: AES-GCM's tag is what
   // proves the key right, and the zero check in CheckVerifier is a second,
   // independent guard.
@@ -340,7 +343,7 @@ bool Core::SealVerifier(const Key& key, VaultMeta& meta) {
                          meta.verifier_tag.data());
 }
 
-bool Core::CheckVerifier(const Key& key, const VaultMeta& meta) {
+bool Core::CheckVerifier(KeyView key, const VaultMeta& meta) {
   std::array<std::byte, VaultMeta::kVerifierSize> block = meta.verifier;
   const bool ok =
       Crypto::Decrypt(key.data(), meta.verifier_iv.data(),
@@ -351,8 +354,7 @@ bool Core::CheckVerifier(const Key& key, const VaultMeta& meta) {
 
 void Core::Close() noexcept {
   db_.Close();
-  Crypto::SecureClear(std::span(master_key_));
-  has_key_ = false;
+  master_key_.Reset();
   key_epoch_ = 0;
   data_version_ = 0;
   ClearIndex();
@@ -360,10 +362,10 @@ void Core::Close() noexcept {
 }
 
 bool Core::IsOpen() const noexcept {
-  return has_key_ && db_.IsOpen();
+  return !master_key_.Empty() && db_.IsOpen();
 }
 
-bool Core::Encode(const Key& key, const AccountPlain& account,
+bool Core::Encode(KeyView key, const AccountPlain& account,
                   const std::array<std::byte, AccountSize::kUid>& uid,
                   AccountBinary& out) {
   out.SetZero();
@@ -393,7 +395,7 @@ bool Core::Encode(const Key& key, const AccountPlain& account,
   return description_ok && data_ok;
 }
 
-bool Core::Decode(const Key& key, AccountBinary& binary, AccountPlain& out) {
+bool Core::Decode(KeyView key, AccountBinary& binary, AccountPlain& out) {
   // Reject sizes Encode never writes before spending a decryption on them.
   if (!IsValidPaddedSize(binary.data.Size())) {
     return false;
@@ -419,7 +421,7 @@ bool Core::Decode(const Key& key, AccountBinary& binary, AccountPlain& out) {
 
 bool Core::DecodeDescription(AccountIndex& index, AccountEntry& out) const {
   const bool ok = Crypto::Decrypt(
-      master_key_.data(), index.iv_description.data(),
+      View(master_key_).data(), index.iv_description.data(),
       AccountAad(kDescriptionAad, index.uid), std::span(index.description),
       index.tag_description.data());
   if (!ok) {
@@ -490,7 +492,7 @@ CoreStatus Core::AddAccount(const AccountPlain& account, std::int64_t* out_id) {
   }
 
   AccountBinary binary;
-  if (!Encode(master_key_, account, uid, binary)) {
+  if (!Encode(View(master_key_), account, uid, binary)) {
     return CoreStatus::kError;
   }
 
@@ -516,7 +518,7 @@ CoreStatus Core::EditAccount(std::int64_t id, std::int64_t expected_revision,
     }
 
     AccountBinary binary;
-    if (!Encode(master_key_, account, current->uid, binary)) {
+    if (!Encode(View(master_key_), account, current->uid, binary)) {
       return CoreStatus::kError;
     }
     return FromDBStatus(db_.UpdateAccount(id, expected_revision, binary));
@@ -566,10 +568,9 @@ CoreStatus Core::LoadIndex() {
   index_.reserve(raw->size());
   bool undecryptable = false;
   for (AccountIndex& entry : *raw) {
-    AccountEntry decoded;
-    if (DecodeDescription(entry, decoded)) {
-      index_.push_back(decoded);
-    } else {
+    // Decrypt straight into the guarded index, never into a temporary.
+    if (!DecodeDescription(entry, index_.emplace_back())) {
+      index_.pop_back();
       undecryptable = true;
     }
   }
@@ -581,7 +582,7 @@ CoreStatus Core::LoadIndex() {
   return CoreStatus::kOk;
 }
 
-const std::vector<AccountEntry>& Core::Index() const noexcept {
+const AccountEntryList& Core::Index() const noexcept {
   return index_;
 }
 
@@ -657,8 +658,8 @@ std::expected<const AccountPlain*, CoreStatus> Core::GetAccount(
     return std::unexpected(FromDBStatus(binary.error()));
   }
 
-  loaded_account_.emplace();
-  if (!Decode(master_key_, *binary, *loaded_account_)) {
+  loaded_account_ = MakeSecureUnique<AccountPlain>();
+  if (!Decode(View(master_key_), *binary, *loaded_account_)) {
     ClearAccount();
     return std::unexpected(KeyIsStale() ? CoreStatus::kLocked
                                         : CoreStatus::kCorrupted);
@@ -666,11 +667,11 @@ std::expected<const AccountPlain*, CoreStatus> Core::GetAccount(
 
   loaded_account_->revision = binary->revision;
   loaded_id_ = id;
-  return &(*loaded_account_);
+  return loaded_account_.get();
 }
 
 const AccountPlain* Core::CurrentAccount() const noexcept {
-  return loaded_account_.has_value() ? &(*loaded_account_) : nullptr;
+  return loaded_account_.get();
 }
 
 void Core::ClearAccount() noexcept {

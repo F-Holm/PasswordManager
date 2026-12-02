@@ -54,7 +54,7 @@ const AccountPlain* Fetch(Core& core, std::int64_t position) {
 }
 
 // Loads the index (expecting success) and returns it.
-const std::vector<AccountEntry>& LoadedIndex(Core& core) {
+const AccountEntryList& LoadedIndex(Core& core) {
   EXPECT_EQ(core.LoadIndex(), CoreStatus::kOk);
   return core.Index();
 }
@@ -308,7 +308,7 @@ TEST_F(CoreTest, ReorderAccountMovesEntries) {
 
   ASSERT_EQ(core.ReorderAccount(IdAt(0), 2), CoreStatus::kOk);
 
-  const std::vector<AccountEntry>& index = LoadedIndex(core);
+  const AccountEntryList& index = LoadedIndex(core);
   ASSERT_EQ(index.size(), 3u);
   EXPECT_EQ(GetAccountField(index[0].description), "b");
   EXPECT_EQ(GetAccountField(index[1].description), "c");
@@ -331,7 +331,7 @@ TEST_F(CoreTest, GetAllIndexReturnsOrderedDecryptedDescriptions) {
   ASSERT_EQ(core.AddAccount(MakeAccount("beta", "e", "u", "p", "x")),
             CoreStatus::kOk);
 
-  const std::vector<AccountEntry>& index = LoadedIndex(core);
+  const AccountEntryList& index = LoadedIndex(core);
 
   ASSERT_EQ(index.size(), 2u);
   EXPECT_EQ(index[0].position, 0);

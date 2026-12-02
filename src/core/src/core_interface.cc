@@ -15,6 +15,7 @@
 #include "core/core_status.h"
 #include "core/password_generator.h"
 #include "crypto/crypto.h"
+#include "crypto/secure_allocator.h"
 #include "types/account_fields.h"
 #include "types/account_size.h"
 
@@ -36,7 +37,8 @@ struct CoreSession {
   Core core;
 };
 
-// Likewise for an AccountPlain under construction.
+// Likewise for an AccountPlain under construction. Drafts are allocated in
+// guarded memory (see CoreDraftNew), since they hold plaintext.
 struct CoreAccountDraft {
   AccountPlain plain;
 };
@@ -188,11 +190,15 @@ bool CoreIsOpen(const CoreSession* session) {
 }
 
 CoreAccountDraft* CoreDraftNew(void) {
-  return new (std::nothrow) CoreAccountDraft();
+  try {
+    return MakeSecureUnique<CoreAccountDraft>().release();
+  } catch (...) {
+    return nullptr;
+  }
 }
 
 void CoreDraftFree(CoreAccountDraft* draft) {
-  delete draft;
+  SecureDeleter<CoreAccountDraft>{}(draft);
 }
 
 void CoreDraftClear(CoreAccountDraft* draft) {
@@ -290,7 +296,7 @@ CoreResult CoreGetIndexEntry(const CoreSession* session, std::size_t list_index,
   if (session == nullptr || out_entry == nullptr) {
     return kCoreInvalidArgument;
   }
-  const std::vector<AccountEntry>& index = session->core.Index();
+  const AccountEntryList& index = session->core.Index();
   if (list_index >= index.size()) {
     return kCoreNotFound;
   }
