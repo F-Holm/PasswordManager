@@ -107,7 +107,8 @@ class Core {
   // Replaces any previously open vault.
   //
   // kNotFound if there is no vault at `db_path`; kWrongPassword if the
-  // password does not open it; kCorrupted if its metadata is unusable.
+  // password does not open it; kUnsupportedVersion if a newer version of the
+  // program wrote it; kCorrupted if its metadata is unusable.
   CoreStatus Unlock(std::string_view db_path, std::string_view master_password);
   // Replaces the master password of the open vault. `current_password` must
   // open the vault. Every account is re-encrypted under a key derived from
@@ -209,6 +210,14 @@ class Core {
   // DB::DataVersion() as of the last unlock, LoadIndex or
   // CheckExternalChanges.
   std::int64_t data_version_ = 0;
+
+  // Upgrades the open vault, whose metadata is `meta` and whose key is
+  // `key`, from meta.version to VaultMeta::kCurrentVersion, in one
+  // transaction: on failure nothing changes. Updates meta.version.
+  CoreStatus MigrateVault(VaultMeta& meta, KeyView key);
+  // One migration step: upgrades the vault by exactly one version, inside
+  // MigrateVault's transaction.
+  using MigrationStep = CoreStatus (Core::*)(KeyView key);
 
   // Makes `key` the master key and locks it away until it is read.
   void AdoptKey(SecureBuffer key) noexcept;

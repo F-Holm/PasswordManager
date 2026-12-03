@@ -1,6 +1,7 @@
 #include "core/core.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -84,6 +85,8 @@ std::string_view ToString(CoreStatus status) noexcept {
       return "corrupted";
     case CoreStatus::kBufferTooSmall:
       return "buffer too small";
+    case CoreStatus::kUnsupportedVersion:
+      return "unsupported version";
     case CoreStatus::kError:
       break;
   }
@@ -202,7 +205,11 @@ CoreStatus Core::Unlock(std::string_view db_path,
     return meta.error() == DBStatus::kError ? CoreStatus::kCorrupted
                                             : FromDBStatus(meta.error());
   }
-  if (meta->version != VaultMeta::kCurrentVersion) {
+  if (meta->version > VaultMeta::kCurrentVersion) {
+    db_.Close();
+    return CoreStatus::kUnsupportedVersion;
+  }
+  if (meta->version < VaultMeta::kMinSupportedVersion) {
     db_.Close();
     return CoreStatus::kCorrupted;
   }
@@ -215,6 +222,14 @@ CoreStatus Core::Unlock(std::string_view db_path,
   if (!CheckVerifier(View(key), *meta)) {
     db_.Close();
     return CoreStatus::kWrongPassword;
+  }
+  if (meta->version < VaultMeta::kCurrentVersion) {
+    VaultMeta migrated = *meta;
+    const CoreStatus status = MigrateVault(migrated, View(key));
+    if (status != CoreStatus::kOk) {
+      db_.Close();
+      return status;
+    }
   }
 
   AdoptKey(std::move(key));
@@ -310,6 +325,42 @@ CoreStatus Core::ChangeMasterPassword(
   key_epoch_ = new_meta.key_epoch;
   ClearIndex();
   ClearAccount();
+  return CoreStatus::kOk;
+}
+
+CoreStatus Core::MigrateVault(VaultMeta& meta, KeyView key) {
+  // kMigrations[i] upgrades a vault from kMinSupportedVersion + i to the
+  // next version. A format change adds a step here, bumps kCurrentVersion
+  // and leaves kMinSupportedVersion alone, so older vaults keep opening.
+  static constexpr std::array<MigrationStep,
+                              VaultMeta::kCurrentVersion -
+                                  VaultMeta::kMinSupportedVersion>
+      kMigrations{};
+
+  CoreStatus result = CoreStatus::kOk;
+  const DBStatus db_status = db_.RunInTransaction([&]() -> DBStatus {
+    for (std::int64_t version = meta.version;
+         version < VaultMeta::kCurrentVersion; ++version) {
+      const auto step =
+          static_cast<std::size_t>(version - VaultMeta::kMinSupportedVersion);
+      result = (this->*kMigrations.at(step))(key);
+      if (result != CoreStatus::kOk) {
+        return DBStatus::kError;  // Rolls back every step.
+      }
+    }
+    VaultMeta upgraded = meta;
+    upgraded.version = VaultMeta::kCurrentVersion;
+    const DBStatus update = db_.UpdateMeta(upgraded);
+    if (update != DBStatus::kOk) {
+      result = FromDBStatus(update);
+      return update;
+    }
+    return DBStatus::kOk;
+  });
+  if (db_status != DBStatus::kOk) {
+    return result != CoreStatus::kOk ? result : FromDBStatus(db_status);
+  }
+  meta.version = VaultMeta::kCurrentVersion;
   return CoreStatus::kOk;
 }
 

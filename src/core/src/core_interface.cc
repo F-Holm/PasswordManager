@@ -84,6 +84,8 @@ static_assert(ToResult(CoreStatus::kAlreadyExists) == kCoreAlreadyExists);
 static_assert(ToResult(CoreStatus::kCorrupted) == kCoreCorrupted);
 static_assert(ToResult(CoreStatus::kError) == kCoreError);
 static_assert(ToResult(CoreStatus::kBufferTooSmall) == kCoreBufferTooSmall);
+static_assert(ToResult(CoreStatus::kUnsupportedVersion) ==
+              kCoreUnsupportedVersion);
 
 extern "C" {
 
@@ -117,6 +119,7 @@ const char* CoreResultName(CoreResult result) {
     case kCoreCorrupted:
     case kCoreError:
     case kCoreBufferTooSmall:
+    case kCoreUnsupportedVersion:
       // Every name is a string literal, hence NUL-terminated.
       return ToString(static_cast<CoreStatus>(result)).data();
     default:
