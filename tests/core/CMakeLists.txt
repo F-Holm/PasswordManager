@@ -22,7 +22,6 @@ ConfigTest(core_test)
 # The shared library, used from plain C through its exports only.
 add_executable(shared_library_test shared_library_test.c)
 target_link_libraries(shared_library_test PRIVATE core_shared)
-target_compile_definitions(shared_library_test PRIVATE CORE_USING_SHARED)
 if(SANITIZER_DEFAULT_OPTIONS_SOURCE)
     target_sources(shared_library_test PRIVATE "${SANITIZER_DEFAULT_OPTIONS_SOURCE}")
 endif()

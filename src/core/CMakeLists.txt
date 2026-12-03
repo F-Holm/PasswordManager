@@ -53,3 +53,42 @@ elseif (UNIX)
     set_property(TARGET core_shared APPEND PROPERTY
         LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/core_exports.map")
 endif()
+
+# Users of the shared library need CORE_USING_SHARED on Windows (dllimport).
+target_compile_definitions(core_shared INTERFACE CORE_USING_SHARED)
+set_target_properties(core_shared PROPERTIES EXPORT_NAME core)
+
+# --- Installation: the shared library, its C header and a CMake package ---
+include(CMakePackageConfigHelpers)
+
+set(CORE_PACKAGE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/PasswordManagerCore")
+
+install(TARGETS core_shared
+    EXPORT PasswordManagerCoreTargets
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+)
+# Only the C header: it is self-contained and the only supported interface.
+install(FILES include/core/core_interface.h
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/core"
+)
+install(EXPORT PasswordManagerCoreTargets
+    NAMESPACE PasswordManager::
+    DESTINATION "${CORE_PACKAGE_DIR}"
+)
+configure_package_config_file(
+    "${PROJECT_SOURCE_DIR}/cmake/PasswordManagerCoreConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/PasswordManagerCoreConfig.cmake"
+    INSTALL_DESTINATION "${CORE_PACKAGE_DIR}"
+)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/PasswordManagerCoreConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/PasswordManagerCoreConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/PasswordManagerCoreConfigVersion.cmake"
+    DESTINATION "${CORE_PACKAGE_DIR}"
+)
