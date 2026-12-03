@@ -1,0 +1,10 @@
+/* Linker version script for the shared core library (GNU ld / lld): export
+   only the C interface (core/core_interface.h), whose functions all start
+   with "Core"; everything else, including the statically linked SQLite,
+   libsodium and Rust code, stays local. */
+{
+  global:
+    Core*;
+  local:
+    *;
+};

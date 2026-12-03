@@ -11,6 +11,10 @@ option(ENABLE_CCACHE "Enable ccache" ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+# Every static module ends up inside the shared core library as well.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+include(GNUInstallDirs)
+
 include(NoInSourceBuilds)
 include(Ccache)
 include(ClangTidy)
