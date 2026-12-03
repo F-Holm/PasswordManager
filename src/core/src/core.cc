@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <optional>
 #include <span>
@@ -13,6 +14,7 @@
 #include <vector>
 
 #include "types/account_fields.h"
+#include "vault_export.h"
 
 namespace {
 
@@ -753,6 +755,237 @@ CoreStatus Core::Compact() {
     return CoreStatus::kLocked;
   }
   return FromDBStatus(db_.Compact());
+}
+
+CoreStatus Core::ExportVault(std::string_view path) {
+  if (!IsOpen()) {
+    return CoreStatus::kLocked;
+  }
+  const std::filesystem::path target(path);
+  std::error_code error;
+  if (std::filesystem::exists(target, error)) {
+    return CoreStatus::kAlreadyExists;
+  }
+
+  // Read the metadata and every account in one transaction, so the salt
+  // and parameters written to the file are the ones of the key the
+  // accounts are encrypted under.
+  VaultMeta meta;
+  std::vector<std::pair<std::int64_t, AccountBinary>> accounts;
+  CoreStatus result = CoreStatus::kOk;
+  bool stale_key = false;
+  const DBStatus db_status = db_.RunInTransaction([&]() -> DBStatus {
+    auto stored_meta = db_.GetMeta();
+    if (!stored_meta.has_value()) {
+      result = FromDBStatus(stored_meta.error());
+      return DBStatus::kError;
+    }
+    if (stored_meta->key_epoch != key_epoch_) {
+      stale_key = true;
+      result = CoreStatus::kLocked;
+      return DBStatus::kError;
+    }
+    auto stored_accounts = db_.GetAllAccounts();
+    if (!stored_accounts.has_value()) {
+      result = FromDBStatus(stored_accounts.error());
+      return DBStatus::kError;
+    }
+    meta = *stored_meta;
+    accounts = std::move(*stored_accounts);
+    return DBStatus::kOk;
+  });
+  if (stale_key) {
+    Lock();
+  }
+  if (db_status != DBStatus::kOk) {
+    return result != CoreStatus::kOk ? result : FromDBStatus(db_status);
+  }
+
+  // The serialized fields of an account are exactly as long as its stored
+  // (encrypted) data, so the payload size is known before decrypting.
+  std::size_t payload_size = 4;
+  for (const auto& [id, binary] : accounts) {
+    payload_size += VaultExport::kEntryOverhead + binary.data.Size();
+  }
+  if (accounts.size() > UINT32_MAX ||
+      payload_size > VaultExport::kMaxFileSize - VaultExport::kHeaderSize) {
+    return CoreStatus::kError;
+  }
+
+  SecureBuffer file(VaultExport::kHeaderSize + payload_size);
+  const std::span<std::byte> payload =
+      file.Bytes().subspan(VaultExport::kHeaderSize);
+  std::size_t offset = 0;
+  VaultExport::PutU32(payload, offset,
+                      static_cast<std::uint32_t>(accounts.size()));
+  {
+    const KeyReader key(*this);
+    if (!key.Ok()) {
+      return CoreStatus::kError;
+    }
+    const auto plain = MakeSecureUnique<AccountPlain>();
+    for (auto& [id, binary] : accounts) {
+      const std::size_t data_size = binary.data.Size();
+      if (!Decode(View(master_key_), binary, *plain)) {
+        return CoreStatus::kCorrupted;
+      }
+      SecureBuffer fields;
+      plain->fields.Serialize(fields);
+      if (fields.Size() != data_size) {
+        return CoreStatus::kCorrupted;
+      }
+      std::memcpy(payload.data() + offset, plain->description.data(),
+                  plain->description.size());
+      offset += plain->description.size();
+      VaultExport::PutU32(payload, offset,
+                          static_cast<std::uint32_t>(fields.Size()));
+      std::memcpy(payload.data() + offset, fields.Bytes().data(),
+                  fields.Size());
+      offset += fields.Size();
+    }
+
+    VaultExport::Header header;
+    header.salt = meta.kdf_salt;
+    header.kdf_params = meta.kdf_params;
+    if (!Crypto::RandomBytes(header.iv)) {
+      return CoreStatus::kError;
+    }
+    const auto header_bytes = file.Bytes().first<VaultExport::kHeaderSize>();
+    VaultExport::WriteHeader(header, header_bytes);
+    // The tag is not part of the AAD, so it can be filled in afterwards.
+    if (!Crypto::Encrypt(View(master_key_).data(), header.iv.data(),
+                         VaultExport::Aad(header_bytes), payload,
+                         header.tag.data())) {
+      return CoreStatus::kError;
+    }
+    VaultExport::WriteHeader(header, header_bytes);
+  }
+
+  // Everything in `file` is now ciphertext or public header data.
+  std::filesystem::path temporary = target;
+  temporary += ".tmp";
+  {
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(file.Bytes().data()),
+              static_cast<std::streamsize>(file.Size()));
+    out.close();
+    if (!out) {
+      std::filesystem::remove(temporary, error);
+      return CoreStatus::kError;
+    }
+  }
+  std::filesystem::rename(temporary, target, error);
+  if (error) {
+    std::filesystem::remove(temporary, error);
+    return CoreStatus::kError;
+  }
+  return CoreStatus::kOk;
+}
+
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): named for callers.
+CoreStatus Core::ImportVault(std::string_view path, std::string_view password,
+                             std::size_t* out_count) {
+  if (!IsOpen()) {
+    return CoreStatus::kLocked;
+  }
+  const std::filesystem::path source(path);
+  std::error_code error;
+  const std::uintmax_t file_size = std::filesystem::file_size(source, error);
+  if (error) {
+    return std::filesystem::exists(source, error) ? CoreStatus::kError
+                                                  : CoreStatus::kNotFound;
+  }
+  if (file_size < VaultExport::kHeaderSize ||
+      file_size > VaultExport::kMaxFileSize) {
+    return CoreStatus::kCorrupted;
+  }
+
+  SecureBuffer file(static_cast<std::size_t>(file_size));
+  {
+    std::ifstream in(source, std::ios::binary);
+    in.read(reinterpret_cast<char*>(file.Bytes().data()),
+            static_cast<std::streamsize>(file.Size()));
+    if (!in || in.gcount() != static_cast<std::streamsize>(file.Size())) {
+      return CoreStatus::kError;
+    }
+  }
+
+  const auto header = VaultExport::ReadHeader(file.Bytes());
+  if (!header.has_value()) {
+    return header.error();
+  }
+  VaultMeta exported_meta;
+  exported_meta.kdf_salt = header->salt;
+  exported_meta.kdf_params = header->kdf_params;
+  SecureBuffer exported_key = NewKey();
+  if (!DeriveKey(password, exported_meta, View(exported_key))) {
+    return CoreStatus::kCorrupted;
+  }
+  const std::span<std::byte> payload =
+      file.Bytes().subspan(VaultExport::kHeaderSize);
+  if (!Crypto::Decrypt(
+          View(exported_key).data(), header->iv.data(),
+          VaultExport::Aad(file.Bytes().first<VaultExport::kHeaderSize>()),
+          payload, header->tag.data())) {
+    return CoreStatus::kWrongPassword;
+  }
+  exported_key.Reset();
+
+  std::size_t offset = 0;
+  const std::optional<std::uint32_t> count =
+      VaultExport::GetU32(payload, offset);
+  if (!count.has_value()) {
+    return CoreStatus::kCorrupted;
+  }
+
+  // Parse and add every account inside one transaction: a malformed entry
+  // anywhere rolls back the ones added before it.
+  const auto plain = MakeSecureUnique<AccountPlain>();
+  const CoreStatus status = WriteWithCurrentKey([&]() -> CoreStatus {
+    const KeyReader key(*this);
+    if (!key.Ok()) {
+      return CoreStatus::kError;
+    }
+    for (std::uint32_t i = 0; i < *count; ++i) {
+      if (payload.size() - offset < VaultExport::kEntryOverhead) {
+        return CoreStatus::kCorrupted;
+      }
+      std::memcpy(plain->description.data(), payload.data() + offset,
+                  plain->description.size());
+      offset += plain->description.size();
+      const std::optional<std::uint32_t> size =
+          VaultExport::GetU32(payload, offset);
+      if (!size.has_value() || *size > payload.size() - offset ||
+          !AccountFields::Parse(payload.subspan(offset, *size),
+                                plain->fields)) {
+        return CoreStatus::kCorrupted;
+      }
+      offset += *size;
+
+      Uid uid{};
+      if (!Crypto::RandomBytes(uid)) {
+        return CoreStatus::kError;
+      }
+      AccountBinary binary;
+      if (!Encode(View(master_key_), *plain, uid, binary)) {
+        return CoreStatus::kError;
+      }
+      const DBStatus added = db_.AddAccount(binary);
+      if (added != DBStatus::kOk) {
+        return FromDBStatus(added);
+      }
+    }
+    // Nothing may follow the last account.
+    return offset == payload.size() ? CoreStatus::kOk : CoreStatus::kCorrupted;
+  });
+  if (status != CoreStatus::kOk) {
+    return status;
+  }
+  ClearIndex();
+  if (out_count != nullptr) {
+    *out_count = *count;
+  }
+  return CoreStatus::kOk;
 }
 
 std::expected<const AccountPlain*, CoreStatus> Core::GetAccount(

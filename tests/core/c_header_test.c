@@ -62,6 +62,10 @@ int CoreCHeaderSmokeTest(void) {
       CoreIsLocked(NULL)) {
     return 10;
   }
+  if (CoreExportVault(NULL, "out") != kCoreInvalidArgument ||
+      CoreImportVault(NULL, "in", "pw", 2, NULL) != kCoreInvalidArgument) {
+    return 11;
+  }
   CoreLock(NULL);
   CoreClose(NULL);
   CoreFree(NULL);
