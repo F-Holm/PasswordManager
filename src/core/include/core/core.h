@@ -243,5 +243,7 @@ class Core {
                      AccountBinary& out);
   // Decrypts `binary` in place with `key` and copies it into `out`.
   static bool Decode(KeyView key, AccountBinary& binary, AccountPlain& out);
-  bool DecodeDescription(AccountIndex& index, AccountEntry& out) const;
+  // Decrypts the description of `index` into `out`. `index` is left as it
+  // was: the plaintext only ever exists in `out`.
+  bool DecodeDescription(const AccountIndex& index, AccountEntry& out) const;
 };
