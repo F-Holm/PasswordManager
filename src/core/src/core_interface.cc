@@ -31,6 +31,10 @@ static_assert(kCoreFieldNote == static_cast<int>(FieldType::kNote));
 static_assert(kCoreFieldTotp == static_cast<int>(FieldType::kTotp));
 static_assert(kCoreMaxGeneratedPasswordLength == kMaxGeneratedPasswordLength);
 static_assert(kCoreAnyRevision == Core::kAnyRevision);
+static_assert(kCoreMinKdfMemoryKibPerLane == Crypto::kMinKdfMemoryKibPerLane);
+static_assert(kCoreMaxKdfMemoryKib == Crypto::kMaxKdfParams.memory_kib);
+static_assert(kCoreMaxKdfIterations == Crypto::kMaxKdfParams.iterations);
+static_assert(kCoreMaxKdfParallelism == Crypto::kMaxKdfParams.parallelism);
 
 // CoreSession simply wraps a Core; it exists so the public header can expose
 // an opaque pointer instead of the C++ class definition.
