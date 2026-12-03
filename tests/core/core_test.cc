@@ -640,7 +640,7 @@ TEST_F(CoreTest, UnlockReportsCorruptedForUnknownVersion) {
   EXPECT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kCorrupted);
 }
 
-TEST_F(CoreTest, UnlockRejectsVersionOneVaults) {
+TEST_F(CoreTest, UnlockRejectsVersionZero) {
   {
     Core core;
     ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
@@ -649,7 +649,7 @@ TEST_F(CoreTest, UnlockRejectsVersionOneVaults) {
     DB db;
     ASSERT_TRUE(db.Open(test_file));
     VaultMeta meta = db.GetMeta().value();
-    meta.version = 1;  // Fixed email/username/password/extra layout.
+    meta.version = 0;  // Versions start at 1.
     ASSERT_EQ(db.UpdateMeta(meta), DBStatus::kOk);
   }
   Core core;

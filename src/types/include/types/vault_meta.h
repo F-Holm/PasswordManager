@@ -14,8 +14,8 @@
 // is read or written with it.
 struct VaultMeta {
   // Bumped whenever the on-disk format changes incompatibly.
-  // Version 2: account data holds a variable list of fields.
-  static constexpr std::int64_t kCurrentVersion = 2;
+  // Version 1: account data holds a variable list of fields.
+  static constexpr std::int64_t kCurrentVersion = 1;
   static constexpr std::size_t kVerifierSize = 32;
 
   std::int64_t version = kCurrentVersion;
