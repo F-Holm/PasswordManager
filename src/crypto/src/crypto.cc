@@ -40,9 +40,21 @@ bool Crypto::Kdf(std::span<const std::byte> password,
       reinterpret_cast<uint8_t*>(kdf.data()), kdf.size());
 }
 
+bool Crypto::IsValidKdfParams(const KdfParams& params) noexcept {
+  return params.iterations >= 1 &&
+         params.iterations <= kMaxKdfParams.iterations &&
+         params.parallelism >= 1 &&
+         params.parallelism <= kMaxKdfParams.parallelism &&
+         params.memory_kib <= kMaxKdfParams.memory_kib &&
+         params.memory_kib >= kMinKdfMemoryKibPerLane * params.parallelism;
+}
+
 bool Crypto::Kdf(std::span<const std::byte> password,
                  std::span<const std::byte> salt, const KdfParams& params,
                  std::span<std::byte> kdf) {
+  if (!IsValidKdfParams(params)) {
+    return false;
+  }
   return argon2id_hash_params(
       reinterpret_cast<const uint8_t*>(password.data()), password.size(),
       reinterpret_cast<const uint8_t*>(salt.data()), salt.size(),

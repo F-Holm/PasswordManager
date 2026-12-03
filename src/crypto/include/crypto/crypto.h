@@ -30,6 +30,20 @@ struct KdfParams {
 constexpr KdfParams kDefaultKdfParams{
     .memory_kib = 65536, .iterations = 3, .parallelism = 4};
 
+// Argon2 needs at least this much memory per lane.
+constexpr std::uint32_t kMinKdfMemoryKibPerLane = 8;
+// Upper bounds on every cost parameter. Parameters are read back from the
+// vault file before the password is known to be right, so without them a
+// tampered vault could make whoever opens it hang for hours or allocate
+// more memory than the machine has. They sit far above any sensible
+// choice: 1 GiB of memory, 16 passes, 16 lanes.
+constexpr KdfParams kMaxKdfParams{
+    .memory_kib = std::uint32_t{1} << 20, .iterations = 16, .parallelism = 16};
+
+// Whether `params` are usable: at least 1 pass and 1 lane, at least
+// kMinKdfMemoryKibPerLane KiB per lane, and nothing above kMaxKdfParams.
+[[nodiscard]] bool IsValidKdfParams(const KdfParams& params) noexcept;
+
 bool Hash256(std::span<const std::byte> buffer, std::byte* hash);
 bool Hash512(std::span<const std::byte> buffer, std::byte* hash);
 bool Encrypt(const std::byte* key, const std::byte* iv,
@@ -40,9 +54,9 @@ bool Decrypt(const std::byte* key, const std::byte* iv,
              const std::byte* tag);
 bool Kdf(std::span<const std::byte> password, std::span<const std::byte> salt,
          std::span<std::byte> kdf);
-// Argon2id with explicit cost parameters. Returns false if they are invalid
-// (memory below 8 KiB per lane, zero iterations or lanes, salt shorter than
-// 8 bytes).
+// Argon2id with explicit cost parameters. Returns false, without deriving
+// anything, if they are not IsValidKdfParams or the salt is shorter than 8
+// bytes.
 bool Kdf(std::span<const std::byte> password, std::span<const std::byte> salt,
          const KdfParams& params, std::span<std::byte> kdf);
 bool SecureClear(std::span<std::byte> buffer);
