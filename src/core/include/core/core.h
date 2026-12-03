@@ -211,6 +211,14 @@ class Core {
   // CheckExternalChanges.
   std::int64_t data_version_ = 0;
 
+  // Upgrades the open vault, whose metadata is `meta` and whose key is
+  // `key`, from meta.version to VaultMeta::kCurrentVersion, in one
+  // transaction: on failure nothing changes. Updates meta.version.
+  CoreStatus MigrateVault(VaultMeta& meta, KeyView key);
+  // One migration step: upgrades the vault by exactly one version, inside
+  // MigrateVault's transaction.
+  using MigrationStep = CoreStatus (Core::*)(KeyView key);
+
   // Makes `key` the master key and locks it away until it is read.
   void AdoptKey(SecureBuffer key) noexcept;
   // Makes the master key readable for the lifetime of the object. Check
