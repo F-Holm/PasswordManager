@@ -107,7 +107,8 @@ class Core {
   // Replaces any previously open vault.
   //
   // kNotFound if there is no vault at `db_path`; kWrongPassword if the
-  // password does not open it; kCorrupted if its metadata is unusable.
+  // password does not open it; kUnsupportedVersion if a newer version of the
+  // program wrote it; kCorrupted if its metadata is unusable.
   CoreStatus Unlock(std::string_view db_path, std::string_view master_password);
   // Replaces the master password of the open vault. `current_password` must
   // open the vault. Every account is re-encrypted under a key derived from

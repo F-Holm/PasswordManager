@@ -67,7 +67,8 @@ enum {
   kCoreAlreadyExists = 7,
   kCoreCorrupted = 8,
   kCoreError = 9,
-  kCoreBufferTooSmall = 10
+  kCoreBufferTooSmall = 10,
+  kCoreUnsupportedVersion = 11
 };
 
 typedef struct CoreSession CoreSession;
@@ -167,7 +168,8 @@ CoreResult CoreCreate(CoreSession* session, const char* db_path,
 // any vault already open in `session`.
 //
 // kCoreNotFound if there is no vault at `db_path`; kCoreWrongPassword if the
-// password does not open it.
+// password does not open it; kCoreUnsupportedVersion if a newer version of
+// the program wrote it (ask the user to update).
 CoreResult CoreUnlock(CoreSession* session, const char* db_path,
                       const char* password, size_t password_size);
 // Replaces the master password of the vault open in `session` (see

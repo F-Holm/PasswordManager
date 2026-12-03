@@ -512,6 +512,7 @@ TEST(CoreStatusTest, EveryStatusHasAName) {
   EXPECT_EQ(ToString(CoreStatus::kWrongPassword), "wrong password");
   EXPECT_EQ(ToString(CoreStatus::kError), "error");
   EXPECT_EQ(ToString(CoreStatus::kBufferTooSmall), "buffer too small");
+  EXPECT_EQ(ToString(CoreStatus::kUnsupportedVersion), "unsupported version");
 }
 
 TEST_F(CoreTest, CreateRejectsEmptyPassword) {
@@ -624,7 +625,7 @@ TEST_F(CoreTest, UnlockDatabaseWithoutMetaReportsNotFound) {
   EXPECT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kNotFound);
 }
 
-TEST_F(CoreTest, UnlockReportsCorruptedForUnknownVersion) {
+TEST_F(CoreTest, UnlockReportsUnsupportedVersionForNewerVault) {
   {
     Core core;
     ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
@@ -634,6 +635,23 @@ TEST_F(CoreTest, UnlockReportsCorruptedForUnknownVersion) {
     ASSERT_TRUE(db.Open(test_file));
     VaultMeta meta = db.GetMeta().value();
     meta.version = VaultMeta::kCurrentVersion + 1;
+    ASSERT_EQ(db.UpdateMeta(meta), DBStatus::kOk);
+  }
+  Core core;
+  EXPECT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kUnsupportedVersion);
+  EXPECT_FALSE(core.IsOpen());
+}
+
+TEST_F(CoreTest, UnlockRejectsNegativeVersion) {
+  {
+    Core core;
+    ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  }
+  {
+    DB db;
+    ASSERT_TRUE(db.Open(test_file));
+    VaultMeta meta = db.GetMeta().value();
+    meta.version = -1;
     ASSERT_EQ(db.UpdateMeta(meta), DBStatus::kOk);
   }
   Core core;

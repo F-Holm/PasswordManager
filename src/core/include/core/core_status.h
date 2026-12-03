@@ -33,6 +33,9 @@ enum class CoreStatus : std::int32_t {
   // A caller-provided output buffer is too small; the size it needs was
   // reported instead.
   kBufferTooSmall = 10,
+  // The vault (or file) was written by a newer version of the program, in
+  // a format this one does not know: update the program to open it.
+  kUnsupportedVersion = 11,
 };
 
 // Stable, human-readable name of `status` (e.g. "not found").

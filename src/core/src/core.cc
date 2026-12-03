@@ -84,6 +84,8 @@ std::string_view ToString(CoreStatus status) noexcept {
       return "corrupted";
     case CoreStatus::kBufferTooSmall:
       return "buffer too small";
+    case CoreStatus::kUnsupportedVersion:
+      return "unsupported version";
     case CoreStatus::kError:
       break;
   }
@@ -201,6 +203,10 @@ CoreStatus Core::Unlock(std::string_view db_path,
     db_.Close();
     return meta.error() == DBStatus::kError ? CoreStatus::kCorrupted
                                             : FromDBStatus(meta.error());
+  }
+  if (meta->version > VaultMeta::kCurrentVersion) {
+    db_.Close();
+    return CoreStatus::kUnsupportedVersion;
   }
   if (meta->version != VaultMeta::kCurrentVersion) {
     db_.Close();
