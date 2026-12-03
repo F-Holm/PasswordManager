@@ -130,6 +130,13 @@ enum { kCoreMaxGeneratedPasswordLength = 255 };
 CoreResult CoreGeneratePassword(const CorePasswordOptions* options, char* out,
                                 size_t out_size);
 
+// Hardens the calling process for handling secrets; call it once at
+// startup, before unlocking any vault. Linux: no core dumps and no ptrace
+// by other processes; macOS: no core dumps; Windows: a working set large
+// enough for the memory locked for secrets. kCoreError if any step failed.
+// See HardenProcess in core/process_hardening.h.
+CoreResult CoreHardenProcess(void);
+
 // Stable, human-readable, NUL-terminated name of `result` (e.g. "busy").
 // Never returns NULL.
 const char* CoreResultName(CoreResult result);
@@ -141,6 +148,11 @@ CoreSession* CoreNew(void);
 // `session` may be NULL.
 void CoreFree(CoreSession* session);
 
+// Master passwords passed to CoreCreate, CoreUnlock and
+// CoreChangeMasterPassword are only read during the call and never kept:
+// the caller owns those buffers and should wipe them as soon as the call
+// returns.
+//
 // Creates a new vault at `db_path` (a NUL-terminated path) protected by the
 // `password_size` bytes at `password` (not necessarily NUL-terminated) and
 // leaves it open in `session`. `kdf_params` may be NULL to use

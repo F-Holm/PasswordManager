@@ -3,6 +3,7 @@ use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce, Tag};
 use argon2::{Algorithm, Argon2, Params, Version};
 use sha3::{Digest, Sha3_256, Sha3_512};
 use std::slice;
+use std::sync::OnceLock;
 use zeroize::Zeroize;
 
 // --- Constants ---
@@ -198,6 +199,42 @@ pub unsafe extern "C" fn secure_set_zero(ptr: *mut u8, len: usize) -> bool {
     let data = unsafe { slice::from_raw_parts_mut(ptr, len) };
     data.zeroize();
     true
+}
+
+/// Initializes libsodium once per process; true if it is usable.
+fn sodium_ready() -> bool {
+    static READY: OnceLock<bool> = OnceLock::new();
+    // SAFETY: sodium_init is thread-safe and idempotent.
+    *READY.get_or_init(|| unsafe { libsodium_sys::sodium_init() } >= 0)
+}
+
+/// Allocates `len` bytes of guarded memory for secrets with libsodium's
+/// `sodium_malloc`: the pages are locked (kept out of swap when the OS
+/// allows it), surrounded by inaccessible guard pages and followed by a
+/// canary checked on free. The contents are NOT zeroed. The returned pointer
+/// is aligned for any type whose alignment divides `len`.
+///
+/// Returns null if `len` is 0, libsodium cannot be initialized or memory
+/// runs out. Release it with `secure_free`, never with `free`.
+#[no_mangle]
+pub extern "C" fn secure_alloc(len: usize) -> *mut u8 {
+    if len == 0 || !sodium_ready() {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: libsodium is initialized and `len` is non-zero.
+    unsafe { libsodium_sys::sodium_malloc(len).cast::<u8>() }
+}
+
+/// Wipes, unlocks and frees memory from `secure_alloc`. Aborts the process
+/// if the canary after the buffer was overwritten. Null is a no-op.
+#[allow(clippy::missing_safety_doc)]
+#[no_mangle]
+pub unsafe extern "C" fn secure_free(ptr: *mut u8) {
+    if ptr.is_null() {
+        return;
+    }
+    // SAFETY: the caller passes a pointer obtained from secure_alloc.
+    unsafe { libsodium_sys::sodium_free(ptr.cast()) };
 }
 
 // --- Tests ---
@@ -651,5 +688,34 @@ mod tests {
             secure_set_zero(sensitive_data.as_mut_ptr(), sensitive_data.len());
         }
         assert_eq!(sensitive_data, [0u8; 10]);
+    }
+
+    #[test]
+    fn test_secure_alloc_zero_length_is_null() {
+        assert!(secure_alloc(0).is_null());
+    }
+
+    #[test]
+    fn test_secure_alloc_is_writable() {
+        const LEN: usize = 100;
+        let ptr = secure_alloc(LEN);
+        assert!(!ptr.is_null());
+        let data = unsafe { slice::from_raw_parts_mut(ptr, LEN) };
+        data.fill(0xA5);
+        assert!(data.iter().all(|&b| b == 0xA5));
+        unsafe { secure_free(ptr) };
+    }
+
+    #[test]
+    fn test_secure_alloc_is_aligned_for_its_length() {
+        let ptr = secure_alloc(64);
+        assert!(!ptr.is_null());
+        assert_eq!(ptr as usize % 16, 0);
+        unsafe { secure_free(ptr) };
+    }
+
+    #[test]
+    fn test_secure_free_null_is_noop() {
+        unsafe { secure_free(std::ptr::null_mut()) };
     }
 }

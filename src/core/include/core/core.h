@@ -12,6 +12,8 @@
 
 #include "core/core_status.h"
 #include "crypto/crypto.h"
+#include "crypto/secure_allocator.h"
+#include "crypto/secure_buffer.h"
 #include "db/db.h"
 #include "types/account_binary.h"
 #include "types/account_fields.h"
@@ -57,6 +59,10 @@ struct AccountEntry {
   void SetZero() noexcept;
   ~AccountEntry() noexcept;
 };
+
+// The decrypted account list, kept in guarded memory (see SecureAllocator).
+using AccountEntryList =
+    std::vector<AccountEntry, SecureAllocator<AccountEntry>>;
 
 // Copies `value` into `field`, NUL-padding the remainder. Returns false
 // without modifying `field` if `value` does not fit.
@@ -159,7 +165,7 @@ class Core {
   // The index as loaded by the last LoadIndex() call. The reference stays
   // valid for the lifetime of the Core; its contents are replaced by the
   // next LoadIndex() and cleared by ClearIndex() and by any mutation.
-  [[nodiscard]] const std::vector<AccountEntry>& Index() const noexcept;
+  [[nodiscard]] const AccountEntryList& Index() const noexcept;
   void ClearIndex() noexcept;
   // Positions within Index() (0-based, ascending) of the entries whose
   // description contains `query`, ignoring ASCII case. An empty query
@@ -189,11 +195,13 @@ class Core {
   void ClearAccount() noexcept;
 
  private:
-  using Key = std::array<std::byte, Crypto::Size::kKey>;
+  using KeyView = std::span<const std::byte, Crypto::Size::kKey>;
+  using MutableKeyView = std::span<std::byte, Crypto::Size::kKey>;
 
   DB db_;
-  Key master_key_{};
-  bool has_key_ = false;
+  // Crypto::Size::kKey bytes while a vault is open, empty otherwise. Lives
+  // in guarded memory, like every key derived on the way to it.
+  SecureBuffer master_key_;
   std::int64_t key_epoch_ = 0;
   // DB::DataVersion() as of the last unlock, LoadIndex or
   // CheckExternalChanges.
@@ -210,24 +218,30 @@ class Core {
   // since it was unlocked (i.e. our key no longer opens it).
   bool KeyIsStale();
 
-  std::vector<AccountEntry> index_;
-  std::optional<AccountPlain> loaded_account_;
+  AccountEntryList index_;
+  SecureUniquePtr<AccountPlain> loaded_account_;
   std::int64_t loaded_id_ = -1;
+
+  // A zeroed, guarded buffer sized for a key.
+  static SecureBuffer NewKey();
+  // The whole of `key`, which must hold Crypto::Size::kKey bytes.
+  static KeyView View(const SecureBuffer& key) noexcept;
+  static MutableKeyView View(SecureBuffer& key) noexcept;
 
   // Derives the key for `meta` from `password` into `key`.
   static bool DeriveKey(std::string_view password, const VaultMeta& meta,
-                        Key& key);
+                        MutableKeyView key);
   // Fills meta.verifier* by encrypting the known verifier block with `key`.
-  static bool SealVerifier(const Key& key, VaultMeta& meta);
+  static bool SealVerifier(KeyView key, VaultMeta& meta);
   // True if `key` decrypts and authenticates meta.verifier.
-  static bool CheckVerifier(const Key& key, const VaultMeta& meta);
+  static bool CheckVerifier(KeyView key, const VaultMeta& meta);
 
   // Encrypts `account` with `key` into `out` under `uid` (the account's
   // stable random identifier, generated once by AddAccount).
-  static bool Encode(const Key& key, const AccountPlain& account,
+  static bool Encode(KeyView key, const AccountPlain& account,
                      const std::array<std::byte, AccountSize::kUid>& uid,
                      AccountBinary& out);
   // Decrypts `binary` in place with `key` and copies it into `out`.
-  static bool Decode(const Key& key, AccountBinary& binary, AccountPlain& out);
+  static bool Decode(KeyView key, AccountBinary& binary, AccountPlain& out);
   bool DecodeDescription(AccountIndex& index, AccountEntry& out) const;
 };

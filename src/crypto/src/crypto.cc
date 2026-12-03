@@ -58,3 +58,11 @@ bool Crypto::SecureClear(std::span<std::byte> buffer) {
 bool Crypto::RandomBytes(std::span<std::byte> buffer) {
   return random_bytes(reinterpret_cast<uint8_t*>(buffer.data()), buffer.size());
 }
+
+void* Crypto::SecureAlloc(std::size_t size) noexcept {
+  return secure_alloc(size);
+}
+
+void Crypto::SecureFree(void* ptr) noexcept {
+  secure_free(static_cast<uint8_t*>(ptr));
+}

@@ -49,4 +49,14 @@ bool SecureClear(std::span<std::byte> buffer);
 // Fills `buffer` with bytes from the operating system's cryptographically
 // secure random generator. Returns false (with `buffer` zeroed) on failure.
 bool RandomBytes(std::span<std::byte> buffer);
+
+// Guarded memory for secrets (libsodium's sodium_malloc): locked out of swap
+// when the OS allows it, between inaccessible guard pages, with a canary
+// checked on free. The contents are not zeroed, and the pointer is aligned
+// for any type whose alignment divides `size`. Returns null if `size` is 0
+// or memory runs out.
+void* SecureAlloc(std::size_t size) noexcept;
+// Wipes and frees memory from SecureAlloc. Aborts the process if the canary
+// after the block was overwritten. Null is a no-op.
+void SecureFree(void* ptr) noexcept;
 }  // namespace Crypto
