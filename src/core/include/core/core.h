@@ -204,6 +204,32 @@ class Core {
   // Rebuilds the vault file to reclaim the space of deleted accounts.
   CoreStatus Compact();
 
+  // Writes every account of the vault, in list order, to a new file at
+  // `path` in the program's own export format: one AES-256-GCM ciphertext
+  // under the master key, so the file opens with the vault's current
+  // master password (and keeps opening with it after the password is
+  // changed). The file is written next to `path` and then renamed into
+  // place, so a failure never leaves a partial file at `path`.
+  //
+  // kAlreadyExists if `path` already exists; kError if it cannot be
+  // written (or the vault is too large for the format, over 256 MiB).
+  CoreStatus ExportVault(std::string_view path);
+  // Adds every account of the exported vault at `path` to the end of this
+  // vault, in their exported order, re-encrypted under this vault's key.
+  // `password` is the master password the exported vault had when it was
+  // exported, which may differ from this vault's. All the accounts are
+  // added in one transaction: on any failure none is. Accounts already in
+  // this vault are not detected, so importing the same file twice adds its
+  // accounts twice. Writes the number of accounts added to *out_count if
+  // given.
+  //
+  // kNotFound if there is no file at `path`; kWrongPassword if `password`
+  // does not open it, or it was altered; kUnsupportedVersion if a newer
+  // version of the program exported it; kCorrupted if it is not an export
+  // or is malformed.
+  CoreStatus ImportVault(std::string_view path, std::string_view password,
+                         std::size_t* out_count = nullptr);
+
   // Decrypts the account `id`, replacing whatever account was
   // previously loaded, and returns a pointer to it. The pointer is
   // invalidated by the next call to GetAccount or ClearAccount, or by any

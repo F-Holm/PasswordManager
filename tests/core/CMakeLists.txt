@@ -4,6 +4,7 @@ add_executable(core_test
     password_generator_test.cc
     concurrency_test.cc
     process_hardening_test.cc
+    vault_export_test.cc
     c_header_test.c
 )
 
