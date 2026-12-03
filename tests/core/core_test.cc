@@ -1228,3 +1228,37 @@ TEST_F(CoreKeyEpochTest, OwnPasswordChangeKeepsTheSessionUsable) {
             CoreStatus::kOk);
   EXPECT_TRUE(core.IsOpen());
 }
+
+// The master key is kept inaccessible between operations and made readable
+// only while each one runs; a missing step would crash here. Walks every
+// operation that reads the key, across every way a key is adopted.
+TEST_F(CoreTest, MasterKeyStaysUsableAcrossEveryKeyTransition) {
+  constexpr std::string_view kNewPassword = "a brand new password";
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+
+  std::int64_t id = -1;
+  ASSERT_EQ(core.AddAccount(MakeAccount("site", "e", "u", "pw1", "x"), &id),
+            CoreStatus::kOk);
+  ASSERT_EQ(core.LoadIndex(), CoreStatus::kOk);
+  ASSERT_EQ(core.Index().size(), 1u);
+  ASSERT_NE(Fetch(core, id), nullptr);
+  ASSERT_EQ(core.EditAccount(id, Core::kAnyRevision,
+                             MakeAccount("site", "e", "u", "pw2", "x")),
+            CoreStatus::kOk);
+
+  ASSERT_EQ(core.ChangeMasterPassword(kPassword, kNewPassword),
+            CoreStatus::kOk);
+  ASSERT_EQ(core.LoadIndex(), CoreStatus::kOk);
+  ASSERT_NE(Fetch(core, id), nullptr);
+  EXPECT_EQ(FieldValue(*Fetch(core, id), "Password"), "pw2");
+
+  core.Close();
+  ASSERT_EQ(core.Unlock(test_file, kNewPassword), CoreStatus::kOk);
+  ASSERT_EQ(core.AddAccount(MakeAccount("other", "e", "u", "pw3", "x")),
+            CoreStatus::kOk);
+  ASSERT_EQ(core.LoadIndex(), CoreStatus::kOk);
+  EXPECT_EQ(core.Index().size(), 2u);
+  ASSERT_NE(Fetch(core, id), nullptr);
+  EXPECT_EQ(FieldValue(*Fetch(core, id), "Password"), "pw2");
+}
