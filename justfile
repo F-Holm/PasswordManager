@@ -41,17 +41,19 @@ sanitize-all: (sanitize "asan") (sanitize "tsan")
 sanitize-all:
     @echo "Sanitizers are not supported on Windows"
 
+# CMake has no install or package presets: use the preset build trees.
+# The install prefix (install/<preset>) comes from the configure preset.
 install:
-    cmake --install --preset install-release
+    cmake --install build/release
 
 install-dev:
-    cmake --install --preset install-debug
+    cmake --install build/debug
 
 package:
-    cmake --package --preset package-release
+    cpack --config build/release/CPackConfig.cmake
 
 package-dev:
-    cmake --package --preset package-debug
+    cpack --config build/debug/CPackConfig.cmake
 
 [unix]
 clean:

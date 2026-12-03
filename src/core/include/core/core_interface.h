@@ -24,6 +24,25 @@
 // session. If another program changes the master password, this session's
 // next read or write returns kCoreLocked (writing nothing) and the session
 // is locked: unlock it again with the new password (CoreUnlockLocked).
+// CORE_API marks the functions exported by the shared library
+// (password_manager_core). On Windows, define CORE_USING_SHARED when linking
+// against the shared library; nothing is needed to link the static one.
+// NOLINTBEGIN(cppcoreguidelines-macro-usage)
+#if defined(_WIN32)
+#if defined(CORE_BUILDING_SHARED)
+#define CORE_API __declspec(dllexport)
+#elif defined(CORE_USING_SHARED)
+#define CORE_API __declspec(dllimport)
+#else
+#define CORE_API
+#endif
+#elif defined(__GNUC__) || defined(__clang__)
+#define CORE_API __attribute__((visibility("default")))
+#else
+#define CORE_API
+#endif
+// NOLINTEND(cppcoreguidelines-macro-usage)
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -97,7 +116,7 @@ typedef struct CoreKdfParams {
 } CoreKdfParams;
 
 // The parameters CoreCreate uses when given NULL (64 MiB, 3 passes, 4 lanes).
-CoreKdfParams CoreDefaultKdfParams(void);
+CORE_API CoreKdfParams CoreDefaultKdfParams(void);
 
 // What CoreGetAccount reports about the account it loads; its fields are
 // then read one by one with CoreGetAccountField.
@@ -136,26 +155,26 @@ enum { kCoreMaxGeneratedPasswordLength = 255 };
 // at `out`, with at least one character of every enabled class. Needs no
 // session. kCoreInvalidArgument (with `out` zeroed when it is not NULL) if
 // the options are unusable or `out` is too small.
-CoreResult CoreGeneratePassword(const CorePasswordOptions* options, char* out,
-                                size_t out_size);
+CORE_API CoreResult CoreGeneratePassword(const CorePasswordOptions* options,
+                                         char* out, size_t out_size);
 
 // Hardens the calling process for handling secrets; call it once at
 // startup, before unlocking any vault. Linux: no core dumps and no ptrace
 // by other processes; macOS: no core dumps; Windows: a working set large
 // enough for the memory locked for secrets. kCoreError if any step failed.
 // See HardenProcess in core/process_hardening.h.
-CoreResult CoreHardenProcess(void);
+CORE_API CoreResult CoreHardenProcess(void);
 
 // Stable, human-readable, NUL-terminated name of `result` (e.g. "busy").
 // Never returns NULL.
-const char* CoreResultName(CoreResult result);
+CORE_API const char* CoreResultName(CoreResult result);
 
 // Creates an empty session with no vault open. Returns NULL only if memory
 // is exhausted.
-CoreSession* CoreNew(void);
+CORE_API CoreSession* CoreNew(void);
 // Closes any open vault, wipes every secret the session held and frees it.
 // `session` may be NULL.
-void CoreFree(CoreSession* session);
+CORE_API void CoreFree(CoreSession* session);
 
 // Master passwords passed to CoreCreate, CoreUnlock and
 // CoreChangeMasterPassword are only read during the call and never kept:
@@ -169,73 +188,75 @@ void CoreFree(CoreSession* session);
 //
 // kCoreAlreadyExists if `db_path` already holds a vault; kCoreInvalidArgument
 // if the password is empty or the parameters are invalid.
-CoreResult CoreCreate(CoreSession* session, const char* db_path,
-                      const char* password, size_t password_size,
-                      const CoreKdfParams* kdf_params);
+CORE_API CoreResult CoreCreate(CoreSession* session, const char* db_path,
+                               const char* password, size_t password_size,
+                               const CoreKdfParams* kdf_params);
 // Opens the existing vault at `db_path` with the master password. Replaces
 // any vault already open in `session`.
 //
 // kCoreNotFound if there is no vault at `db_path`; kCoreWrongPassword if the
 // password does not open it; kCoreUnsupportedVersion if a newer version of
 // the program wrote it (ask the user to update).
-CoreResult CoreUnlock(CoreSession* session, const char* db_path,
-                      const char* password, size_t password_size);
+CORE_API CoreResult CoreUnlock(CoreSession* session, const char* db_path,
+                               const char* password, size_t password_size);
 // Replaces the master password of the vault open in `session` (see
 // Core::ChangeMasterPassword). `kdf_params` may be NULL to keep the vault's
 // current parameters. On failure the vault is left exactly as it was.
 //
 // kCoreWrongPassword if `current_password` is wrong; kCoreInvalidArgument if
 // the new password is empty or the parameters are invalid.
-CoreResult CoreChangeMasterPassword(CoreSession* session,
-                                    const char* current_password,
-                                    size_t current_password_size,
-                                    const char* new_password,
-                                    size_t new_password_size,
-                                    const CoreKdfParams* kdf_params);
+CORE_API CoreResult CoreChangeMasterPassword(CoreSession* session,
+                                             const char* current_password,
+                                             size_t current_password_size,
+                                             const char* new_password,
+                                             size_t new_password_size,
+                                             const CoreKdfParams* kdf_params);
 // Closes the vault and wipes the master key and every cached plaintext; the
 // session can be reused. `session` may be NULL.
-void CoreClose(CoreSession* session);
-bool CoreIsOpen(const CoreSession* session);
+CORE_API void CoreClose(CoreSession* session);
+CORE_API bool CoreIsOpen(const CoreSession* session);
 // Locks the session: wipes the key and every cached plaintext and closes the
 // vault, but remembers which vault it was (see Core::Lock). `session` may be
 // NULL.
-void CoreLock(CoreSession* session);
+CORE_API void CoreLock(CoreSession* session);
 // Whether `session` is locked on a vault (false for NULL).
-bool CoreIsLocked(const CoreSession* session);
+CORE_API bool CoreIsLocked(const CoreSession* session);
 // Unlocks the vault `session` was locked on with the master password. If it
 // fails, the session stays locked. kCoreNotFound if the session remembers
 // no vault.
-CoreResult CoreUnlockLocked(CoreSession* session, const char* password,
-                            size_t password_size);
+CORE_API CoreResult CoreUnlockLocked(CoreSession* session, const char* password,
+                                     size_t password_size);
 
 // Accounts are addressed by their stable id (CoreAccountEntry::id), which
 // never changes and is never reused.
 
 // Creates an empty draft. Returns NULL only if memory is exhausted.
-CoreAccountDraft* CoreDraftNew(void);
+CORE_API CoreAccountDraft* CoreDraftNew(void);
 // Wipes and frees `draft`. `draft` may be NULL.
-void CoreDraftFree(CoreAccountDraft* draft);
+CORE_API void CoreDraftFree(CoreAccountDraft* draft);
 // Wipes the description and removes every field, so the draft can be reused.
-void CoreDraftClear(CoreAccountDraft* draft);
+CORE_API void CoreDraftClear(CoreAccountDraft* draft);
 // Sets the description to the `description_size` bytes at `description`
 // (not necessarily NUL-terminated). kCoreInvalidArgument if it is longer
 // than kCoreDescriptionSize.
-CoreResult CoreDraftSetDescription(CoreAccountDraft* draft,
-                                   const char* description,
-                                   size_t description_size);
+CORE_API CoreResult CoreDraftSetDescription(CoreAccountDraft* draft,
+                                            const char* description,
+                                            size_t description_size);
 // Appends a field. Neither `name` nor `value` needs to be NUL-terminated,
 // and `value` may hold any bytes. kCoreInvalidArgument if the name is longer
 // than kCoreFieldNameSize or contains a NUL byte, if the value is longer
 // than kCoreMaxFieldValueSize, or if the account would grow past its
 // maximum size (1 MiB in total).
-CoreResult CoreDraftAddField(CoreAccountDraft* draft, CoreFieldType type,
-                             const char* name, size_t name_size,
-                             const char* value, size_t value_size);
+CORE_API CoreResult CoreDraftAddField(CoreAccountDraft* draft,
+                                      CoreFieldType type, const char* name,
+                                      size_t name_size, const char* value,
+                                      size_t value_size);
 
 // Encrypts and appends `draft` as a new account and writes its id to
 // *out_id unless `out_id` is NULL.
-CoreResult CoreAddAccount(CoreSession* session, const CoreAccountDraft* draft,
-                          int64_t* out_id);
+CORE_API CoreResult CoreAddAccount(CoreSession* session,
+                                   const CoreAccountDraft* draft,
+                                   int64_t* out_id);
 // Passed as `expected_revision` to CoreEditAccount to skip the check.
 enum { kCoreAnyRevision = -1 };
 
@@ -243,63 +264,68 @@ enum { kCoreAnyRevision = -1 };
 // still at `expected_revision` (normally the revision CoreGetAccount
 // reported). kCoreConflict, with nothing written, if someone else changed it
 // in the meantime.
-CoreResult CoreEditAccount(CoreSession* session, int64_t id,
-                           int64_t expected_revision,
-                           const CoreAccountDraft* draft);
+CORE_API CoreResult CoreEditAccount(CoreSession* session, int64_t id,
+                                    int64_t expected_revision,
+                                    const CoreAccountDraft* draft);
 // Deletes the account `id`, shifting later positions down.
-CoreResult CoreRemoveAccount(CoreSession* session, int64_t id);
+CORE_API CoreResult CoreRemoveAccount(CoreSession* session, int64_t id);
 // Moves the account `id` to `to_position` (0-based).
-CoreResult CoreReorderAccount(CoreSession* session, int64_t id,
-                              int64_t to_position);
+CORE_API CoreResult CoreReorderAccount(CoreSession* session, int64_t id,
+                                       int64_t to_position);
 
 // Reloads the full account index and writes its entry count to *out_count.
 // Individual entries are then read with CoreGetIndexEntry.
-CoreResult CoreLoadIndex(CoreSession* session, size_t* out_count);
+CORE_API CoreResult CoreLoadIndex(CoreSession* session, size_t* out_count);
 // Copies the `list_index`-th (0-based) loaded index entry into *out_entry.
 // kCoreNotFound if `list_index` is out of range.
-CoreResult CoreGetIndexEntry(const CoreSession* session, size_t list_index,
-                             CoreAccountEntry* out_entry);
-void CoreClearIndex(CoreSession* session);
+CORE_API CoreResult CoreGetIndexEntry(const CoreSession* session,
+                                      size_t list_index,
+                                      CoreAccountEntry* out_entry);
+CORE_API void CoreClearIndex(CoreSession* session);
 // Finds the loaded index entries whose description contains the
 // `query_size` bytes at `query`, ignoring ASCII case (an empty query matches
 // everything). Writes the total number of matches to *out_count and the
 // first min(*out_count, capacity) matching list indices (as accepted by
 // CoreGetIndexEntry) to `out_indices`, which may be NULL if capacity is 0.
-CoreResult CoreSearchIndex(const CoreSession* session, const char* query,
-                           size_t query_size, size_t* out_indices,
-                           size_t capacity, size_t* out_count);
+CORE_API CoreResult CoreSearchIndex(const CoreSession* session,
+                                    const char* query, size_t query_size,
+                                    size_t* out_indices, size_t capacity,
+                                    size_t* out_count);
 
 // Writes to *out_changed whether another program changed the vault since
 // it was unlocked, the index was last loaded or this was last called. When
 // it did, the loaded index and account are cleared: call CoreLoadIndex
 // again. Cheap enough to poll.
-CoreResult CoreCheckExternalChanges(CoreSession* session, bool* out_changed);
+CORE_API CoreResult CoreCheckExternalChanges(CoreSession* session,
+                                             bool* out_changed);
 
 // Writes the number of accounts in the vault to *out_count.
-CoreResult CoreCount(CoreSession* session, size_t* out_count);
+CORE_API CoreResult CoreCount(CoreSession* session, size_t* out_count);
 // Rebuilds the vault file to reclaim the space of deleted accounts.
-CoreResult CoreCompact(CoreSession* session);
+CORE_API CoreResult CoreCompact(CoreSession* session);
 
 // Writes every account of the vault open in `session` to a new file at
 // `export_path` (NUL-terminated), encrypted so that it opens with the
 // vault's current master password (see Core::ExportVault).
 // kCoreAlreadyExists if the file already exists.
-CoreResult CoreExportVault(CoreSession* session, const char* export_path);
+CORE_API CoreResult CoreExportVault(CoreSession* session,
+                                    const char* export_path);
 // Adds every account of the export at `export_path` to the end of the vault
 // open in `session`, all or nothing. `password` is the master password the
 // exported vault had when it was exported. Writes the number of accounts
 // added to *out_count unless it is NULL. kCoreWrongPassword if the password
 // does not open the file or it was altered; kCoreUnsupportedVersion if a
 // newer program exported it; kCoreCorrupted if it is not a valid export.
-CoreResult CoreImportVault(CoreSession* session, const char* export_path,
-                           const char* password, size_t password_size,
-                           size_t* out_count);
+CORE_API CoreResult CoreImportVault(CoreSession* session,
+                                    const char* export_path,
+                                    const char* password, size_t password_size,
+                                    size_t* out_count);
 
 // Decrypts and loads the account `id`, replacing whatever account was
 // previously loaded in this session, and writes its revision, description
 // and number of fields to *out_header.
-CoreResult CoreGetAccount(CoreSession* session, int64_t id,
-                          CoreAccountHeader* out_header);
+CORE_API CoreResult CoreGetAccount(CoreSession* session, int64_t id,
+                                   CoreAccountHeader* out_header);
 // Reads the `field_index`-th (0-based) field of the loaded account: its type
 // to *out_type, its name (NUL-padded, not NUL-terminated if it takes all
 // kCoreFieldNameSize bytes) to `out_name`, and its value (not
@@ -309,12 +335,13 @@ CoreResult CoreGetAccount(CoreSession* session, int64_t id,
 // written and kCoreBufferTooSmall is returned: call again with a buffer of
 // that size. `out_value` may be NULL if `value_capacity` is 0. kCoreNotFound
 // if no account is loaded or `field_index` is out of range.
-CoreResult CoreGetAccountField(const CoreSession* session, size_t field_index,
-                               CoreFieldType* out_type,
-                               char out_name[kCoreFieldNameSize],
-                               char* out_value, size_t value_capacity,
-                               size_t* out_value_size);
-void CoreClearAccount(CoreSession* session);
+CORE_API CoreResult CoreGetAccountField(const CoreSession* session,
+                                        size_t field_index,
+                                        CoreFieldType* out_type,
+                                        char out_name[kCoreFieldNameSize],
+                                        char* out_value, size_t value_capacity,
+                                        size_t* out_value_size);
+CORE_API void CoreClearAccount(CoreSession* session);
 
 // NOLINTEND(modernize-use-using,modernize-avoid-c-arrays,performance-enum-size)
 

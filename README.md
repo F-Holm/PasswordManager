@@ -10,6 +10,15 @@ Note: Ensure all [Build Dependencies](#build-dependencies) are installed before 
 just build-install
 ```
 
+This installs the core as a shared library, `password_manager_core`, together with its C header (`include/core/core_interface.h`) and a CMake package into `install/release`. A host project links it with:
+
+```cmake
+find_package(PasswordManagerCore 1 REQUIRED)
+target_link_libraries(app PRIVATE PasswordManager::core)
+```
+
+(pass `-DCMAKE_PREFIX_PATH=<path to install/release>` when configuring it). Only the functions of the C interface are exported.
+
 ## Build Dependencies
 
 - `Clang`
@@ -54,10 +63,10 @@ just build-install
 | `just config-dev [FLAGS...]` | Configures the project with the **Debug** preset and optional instrumentation. |
 | `just build` | Compiles the project in **Release** mode. |
 | `just build-dev` | Compiles the project in **Debug** mode. |
-| `just install` | Installs the **Release** binaries in the `install` folder. |
-| `just install-dev` | Installs the **Debug** binaries in the `install` folder. |
-| `just package` | Generates the **Release** installers in the `package` folder. |
-| `just package-dev` | Generates the **Debug** installers in the `package` folder. |
+| `just install` | Installs the **Release** shared library, C header and CMake package in `install/release`. |
+| `just install-dev` | Installs the **Debug** shared library, C header and CMake package in `install/debug`. |
+| `just package` | Generates the **Release** archive (TGZ, or ZIP on Windows) in the `package` folder. |
+| `just package-dev` | Generates the **Debug** archive (TGZ, or ZIP on Windows) in the `package` folder. |
 | `just clean` | Removes `build`, `install`, `docs`, and Rust target folders. |
 | `just test` | Runs the test suite in **Release** mode. |
 | `just test-dev` | Runs the test suite in **Debug** mode. |

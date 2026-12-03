@@ -11,6 +11,10 @@ option(ENABLE_CCACHE "Enable ccache" ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+# Every static module ends up inside the shared core library as well.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+include(GNUInstallDirs)
+
 include(NoInSourceBuilds)
 include(Ccache)
 include(ClangTidy)
@@ -25,3 +29,15 @@ include(Testing)
 
 add_subdirectory(src)
 add_subdirectory(tests)
+
+# Archives of what `cmake --install` puts in place, written to package/.
+set(CPACK_PACKAGE_NAME "PasswordManagerCore")
+set(CPACK_PACKAGE_VENDOR "Password Manager")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Password Manager core library (C interface)")
+set(CPACK_PACKAGE_DIRECTORY "${PROJECT_SOURCE_DIR}/package")
+if (WIN32)
+    set(CPACK_GENERATOR "ZIP")
+else()
+    set(CPACK_GENERATOR "TGZ")
+endif()
+include(CPack)
