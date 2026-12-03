@@ -144,9 +144,10 @@ class Core {
   CoreStatus UnlockLocked(std::string_view master_password);
 
   // Every operation below returns kLocked if no vault is open. They also
-  // return kLocked, and close the session, if another program changed the
-  // master password since this session unlocked the vault: unlock it again
-  // with the new password. Writes check this before writing anything.
+  // return kLocked, and lock the session (see Lock), if another program
+  // changed the master password since this session unlocked the vault:
+  // unlock it again with the new password (UnlockLocked). Writes check this
+  // before writing anything.
   //
   // Accounts are addressed by their id (AccountEntry::id), which never
   // changes and is never reused, so an id read from the index keeps naming
@@ -260,9 +261,9 @@ class Core {
   // Runs `write` in one transaction after checking that the vault's key
   // epoch is still the one this session unlocked with. If another program
   // changed the master password meanwhile, nothing is written, the session
-  // is closed and kLocked is returned.
+  // is locked and kLocked is returned.
   CoreStatus WriteWithCurrentKey(const std::function<CoreStatus()>& write);
-  // Closes the session and returns true if the vault's key epoch changed
+  // Locks the session and returns true if the vault's key epoch changed
   // since it was unlocked (i.e. our key no longer opens it).
   bool KeyIsStale();
 

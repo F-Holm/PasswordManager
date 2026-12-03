@@ -561,8 +561,8 @@ CoreStatus Core::WriteWithCurrentKey(const std::function<CoreStatus()>& write) {
 
   if (stale_key) {
     // Our key no longer opens the vault: forget it so nothing is ever
-    // written with it, and make the caller unlock again.
-    Close();
+    // written with it, and make the caller unlock again (UnlockLocked).
+    Lock();
   }
   if (db_status != DBStatus::kOk) {
     return result != CoreStatus::kOk ? result : FromDBStatus(db_status);
@@ -573,7 +573,7 @@ CoreStatus Core::WriteWithCurrentKey(const std::function<CoreStatus()>& write) {
 bool Core::KeyIsStale() {
   const auto meta = db_.GetMeta();
   if (meta.has_value() && meta->key_epoch != key_epoch_) {
-    Close();
+    Lock();
     return true;
   }
   return false;

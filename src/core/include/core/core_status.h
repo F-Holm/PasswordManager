@@ -16,8 +16,9 @@ enum class CoreStatus : std::int32_t {
   // Another program held the vault locked for too long. Nothing was
   // changed; the operation can be retried.
   kBusy = 3,
-  // No vault is unlocked in this session (never opened, closed, or the
-  // master password was changed elsewhere and it must be unlocked again).
+  // No vault is unlocked in this session: never opened, closed, locked, or
+  // locked because the master password was changed elsewhere and it must be
+  // unlocked again with the new one.
   kLocked = 4,
   // The master password does not open this vault.
   kWrongPassword = 5,

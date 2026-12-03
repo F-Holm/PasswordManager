@@ -23,7 +23,7 @@
 // Several programs may use the same vault at once, each with its own
 // session. If another program changes the master password, this session's
 // next read or write returns kCoreLocked (writing nothing) and the session
-// is closed: unlock it again with the new password.
+// is locked: unlock it again with the new password (CoreUnlockLocked).
 #ifdef __cplusplus
 extern "C" {
 #endif
