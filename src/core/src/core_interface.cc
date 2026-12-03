@@ -402,6 +402,25 @@ CoreResult CoreCompact(CoreSession* session) {
   return Guard([&] { return session->core.Compact(); });
 }
 
+CoreResult CoreExportVault(CoreSession* session, const char* export_path) {
+  if (session == nullptr || export_path == nullptr) {
+    return kCoreInvalidArgument;
+  }
+  return Guard([&] { return session->core.ExportVault(export_path); });
+}
+
+CoreResult CoreImportVault(CoreSession* session, const char* export_path,
+                           const char* password, std::size_t password_size,
+                           std::size_t* out_count) {
+  if (session == nullptr || export_path == nullptr || password == nullptr) {
+    return kCoreInvalidArgument;
+  }
+  return Guard([&] {
+    return session->core.ImportVault(
+        export_path, std::string_view(password, password_size), out_count);
+  });
+}
+
 CoreResult CoreGetAccount(CoreSession* session, std::int64_t id,
                           CoreAccountHeader* out_header) {
   if (session == nullptr || out_header == nullptr) {

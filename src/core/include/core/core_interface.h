@@ -280,6 +280,21 @@ CoreResult CoreCount(CoreSession* session, size_t* out_count);
 // Rebuilds the vault file to reclaim the space of deleted accounts.
 CoreResult CoreCompact(CoreSession* session);
 
+// Writes every account of the vault open in `session` to a new file at
+// `export_path` (NUL-terminated), encrypted so that it opens with the
+// vault's current master password (see Core::ExportVault).
+// kCoreAlreadyExists if the file already exists.
+CoreResult CoreExportVault(CoreSession* session, const char* export_path);
+// Adds every account of the export at `export_path` to the end of the vault
+// open in `session`, all or nothing. `password` is the master password the
+// exported vault had when it was exported. Writes the number of accounts
+// added to *out_count unless it is NULL. kCoreWrongPassword if the password
+// does not open the file or it was altered; kCoreUnsupportedVersion if a
+// newer program exported it; kCoreCorrupted if it is not a valid export.
+CoreResult CoreImportVault(CoreSession* session, const char* export_path,
+                           const char* password, size_t password_size,
+                           size_t* out_count);
+
 // Decrypts and loads the account `id`, replacing whatever account was
 // previously loaded in this session, and writes its revision, description
 // and number of fields to *out_header.

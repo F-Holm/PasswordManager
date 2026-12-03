@@ -671,3 +671,42 @@ TEST_F(CoreInterfaceTest, LockAndUnlockLocked) {
             kCoreInvalidArgument);
   EXPECT_EQ(CoreUnlockLocked(session, nullptr, 0), kCoreInvalidArgument);
 }
+
+TEST_F(CoreInterfaceTest, ExportAndImportRoundTrip) {
+  const std::string export_file = test_file + ".pmvault";
+  const std::string other_file = test_file + ".other.sqlite3";
+  std::remove(export_file.c_str());
+  std::remove(other_file.c_str());
+
+  ASSERT_EQ(Open(), kCoreOk);
+  CoreAccountDraft* draft = CoreDraftNew();
+  ASSERT_NE(draft, nullptr);
+  ASSERT_EQ(CoreDraftSetDescription(draft, "site", 4), kCoreOk);
+  ASSERT_EQ(CoreDraftAddField(draft, kCoreFieldText, "Password", 8, "pw", 2),
+            kCoreOk);
+  ASSERT_EQ(CoreAddAccount(session, draft, nullptr), kCoreOk);
+  CoreDraftFree(draft);
+  ASSERT_EQ(CoreExportVault(session, export_file.c_str()), kCoreOk);
+  EXPECT_EQ(CoreExportVault(session, export_file.c_str()), kCoreAlreadyExists);
+
+  ASSERT_EQ(CoreCreate(session, other_file.c_str(), "other", 5, &kTestKdf),
+            kCoreOk);
+  EXPECT_EQ(CoreImportVault(session, export_file.c_str(), "nope", 4, nullptr),
+            kCoreWrongPassword);
+  std::size_t imported = 0;
+  ASSERT_EQ(CoreImportVault(session, export_file.c_str(), kPassword,
+                            kPasswordSize, &imported),
+            kCoreOk);
+  EXPECT_EQ(imported, 1u);
+  std::size_t count = 0;
+  ASSERT_EQ(CoreCount(session, &count), kCoreOk);
+  EXPECT_EQ(count, 1u);
+
+  EXPECT_EQ(CoreExportVault(session, nullptr), kCoreInvalidArgument);
+  EXPECT_EQ(CoreImportVault(session, export_file.c_str(), nullptr, 0, nullptr),
+            kCoreInvalidArgument);
+
+  CoreClose(session);
+  std::remove(export_file.c_str());
+  std::remove(other_file.c_str());
+}
