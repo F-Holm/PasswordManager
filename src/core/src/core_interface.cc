@@ -201,6 +201,27 @@ bool CoreIsOpen(const CoreSession* session) {
   return session != nullptr && session->core.IsOpen();
 }
 
+void CoreLock(CoreSession* session) {
+  if (session != nullptr) {
+    session->core.Lock();
+  }
+}
+
+bool CoreIsLocked(const CoreSession* session) {
+  return session != nullptr && session->core.IsLocked();
+}
+
+CoreResult CoreUnlockLocked(CoreSession* session, const char* password,
+                            std::size_t password_size) {
+  if (session == nullptr || password == nullptr) {
+    return kCoreInvalidArgument;
+  }
+  return Guard([&] {
+    return session->core.UnlockLocked(
+        std::string_view(password, password_size));
+  });
+}
+
 CoreAccountDraft* CoreDraftNew(void) {
   try {
     return MakeSecureUnique<CoreAccountDraft>().release();

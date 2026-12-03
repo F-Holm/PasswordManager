@@ -651,3 +651,23 @@ TEST_F(CoreInterfaceTest, CheckExternalChanges) {
   EXPECT_EQ(CoreCheckExternalChanges(session, nullptr), kCoreInvalidArgument);
   EXPECT_EQ(CoreCheckExternalChanges(nullptr, &changed), kCoreInvalidArgument);
 }
+
+TEST_F(CoreInterfaceTest, LockAndUnlockLocked) {
+  ASSERT_EQ(Open(), kCoreOk);
+  EXPECT_FALSE(CoreIsLocked(session));
+
+  CoreLock(session);
+  EXPECT_TRUE(CoreIsLocked(session));
+  EXPECT_FALSE(CoreIsOpen(session));
+  EXPECT_EQ(CoreUnlockLocked(session, "nope", 4), kCoreWrongPassword);
+  EXPECT_TRUE(CoreIsLocked(session));
+  ASSERT_EQ(CoreUnlockLocked(session, kPassword, kPasswordSize), kCoreOk);
+  EXPECT_TRUE(CoreIsOpen(session));
+
+  CoreClose(session);
+  EXPECT_FALSE(CoreIsLocked(session));
+  EXPECT_EQ(CoreUnlockLocked(session, kPassword, kPasswordSize), kCoreNotFound);
+  EXPECT_EQ(CoreUnlockLocked(nullptr, kPassword, kPasswordSize),
+            kCoreInvalidArgument);
+  EXPECT_EQ(CoreUnlockLocked(session, nullptr, 0), kCoreInvalidArgument);
+}

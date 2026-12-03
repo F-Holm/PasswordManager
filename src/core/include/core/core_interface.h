@@ -196,6 +196,17 @@ CoreResult CoreChangeMasterPassword(CoreSession* session,
 // session can be reused. `session` may be NULL.
 void CoreClose(CoreSession* session);
 bool CoreIsOpen(const CoreSession* session);
+// Locks the session: wipes the key and every cached plaintext and closes the
+// vault, but remembers which vault it was (see Core::Lock). `session` may be
+// NULL.
+void CoreLock(CoreSession* session);
+// Whether `session` is locked on a vault (false for NULL).
+bool CoreIsLocked(const CoreSession* session);
+// Unlocks the vault `session` was locked on with the master password. If it
+// fails, the session stays locked. kCoreNotFound if the session remembers
+// no vault.
+CoreResult CoreUnlockLocked(CoreSession* session, const char* password,
+                            size_t password_size);
 
 // Accounts are addressed by their stable id (CoreAccountEntry::id), which
 // never changes and is never reused.

@@ -58,6 +58,11 @@ int CoreCHeaderSmokeTest(void) {
   if (harden == NULL) {
     return 9;
   }
+  if (CoreUnlockLocked(NULL, "pw", 2) != kCoreInvalidArgument ||
+      CoreIsLocked(NULL)) {
+    return 10;
+  }
+  CoreLock(NULL);
   CoreClose(NULL);
   CoreFree(NULL);
   return 0;

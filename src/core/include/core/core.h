@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -125,9 +126,22 @@ class Core {
   CoreStatus ChangeMasterPassword(
       std::string_view current_password, std::string_view new_password,
       const std::optional<Crypto::KdfParams>& kdf_params = std::nullopt);
-  // Closes the vault, wipes the master key and every cached plaintext.
+  // Closes the vault, wipes the master key and every cached plaintext, and
+  // forgets which vault was open.
   void Close() noexcept;
   [[nodiscard]] bool IsOpen() const noexcept;
+
+  // Locks the session: wipes the master key and every cached plaintext and
+  // closes the vault like Close(), but remembers which vault it was, so
+  // UnlockLocked() only needs the master password (e.g. after a period of
+  // inactivity). A no-op if no vault was opened.
+  void Lock() noexcept;
+  // Whether the session is locked: it remembers a vault but holds no key.
+  [[nodiscard]] bool IsLocked() const noexcept;
+  // Unlocks the vault the session was locked on (see Unlock). If it fails,
+  // the session stays locked on the same vault. kNotFound if the session
+  // remembers no vault (never opened, or closed with Close()).
+  CoreStatus UnlockLocked(std::string_view master_password);
 
   // Every operation below returns kLocked if no vault is open. They also
   // return kLocked, and close the session, if another program changed the
@@ -209,6 +223,9 @@ class Core {
   // callers read them at any time through Index() and CurrentAccount().
   SecureBuffer master_key_;
   std::int64_t key_epoch_ = 0;
+  // Path of the vault opened by the last successful Create or Unlock; kept
+  // by Lock() and forgotten by Close().
+  std::string db_path_;
   // DB::DataVersion() as of the last unlock, LoadIndex or
   // CheckExternalChanges.
   std::int64_t data_version_ = 0;

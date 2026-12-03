@@ -1332,3 +1332,54 @@ TEST_F(CoreTest, MasterKeyStaysUsableAcrossEveryKeyTransition) {
   ASSERT_NE(Fetch(core, id), nullptr);
   EXPECT_EQ(FieldValue(*Fetch(core, id), "Password"), "pw2");
 }
+
+TEST_F(CoreTest, LockWipesTheSessionButRemembersTheVault) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  std::int64_t id = -1;
+  ASSERT_EQ(core.AddAccount(MakeAccount("site", "e", "u", "pw", "x"), &id),
+            CoreStatus::kOk);
+  ASSERT_EQ(core.LoadIndex(), CoreStatus::kOk);
+  ASSERT_NE(Fetch(core, id), nullptr);
+  EXPECT_FALSE(core.IsLocked());
+
+  core.Lock();
+  EXPECT_TRUE(core.IsLocked());
+  EXPECT_FALSE(core.IsOpen());
+  EXPECT_TRUE(core.Index().empty());
+  EXPECT_EQ(core.CurrentAccount(), nullptr);
+  EXPECT_EQ(core.LoadIndex(), CoreStatus::kLocked);
+  EXPECT_EQ(core.GetAccount(id).error(), CoreStatus::kLocked);
+
+  ASSERT_EQ(core.UnlockLocked(kPassword), CoreStatus::kOk);
+  EXPECT_FALSE(core.IsLocked());
+  EXPECT_TRUE(core.IsOpen());
+  ASSERT_NE(Fetch(core, id), nullptr);
+  EXPECT_EQ(FieldValue(*Fetch(core, id), "Password"), "pw");
+}
+
+TEST_F(CoreTest, WrongPasswordKeepsTheSessionLocked) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  core.Lock();
+  EXPECT_EQ(core.UnlockLocked("not it"), CoreStatus::kWrongPassword);
+  EXPECT_TRUE(core.IsLocked());
+  EXPECT_EQ(core.UnlockLocked(kPassword), CoreStatus::kOk);
+}
+
+TEST_F(CoreTest, CloseForgetsTheVault) {
+  Core core;
+  ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  core.Close();
+  EXPECT_FALSE(core.IsLocked());
+  EXPECT_EQ(core.UnlockLocked(kPassword), CoreStatus::kNotFound);
+
+  core.Lock();  // Nothing to lock: still not locked.
+  EXPECT_FALSE(core.IsLocked());
+}
+
+TEST_F(CoreTest, NewSessionIsNotLocked) {
+  Core core;
+  EXPECT_FALSE(core.IsLocked());
+  EXPECT_EQ(core.UnlockLocked(kPassword), CoreStatus::kNotFound);
+}
