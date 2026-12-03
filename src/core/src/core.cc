@@ -143,7 +143,7 @@ CoreStatus Core::Create(std::string_view db_path,
                         std::string_view master_password,
                         const Crypto::KdfParams& kdf_params) {
   Close();
-  if (master_password.empty()) {
+  if (master_password.empty() || !Crypto::IsValidKdfParams(kdf_params)) {
     return CoreStatus::kInvalidArgument;
   }
 
@@ -209,7 +209,10 @@ CoreStatus Core::Unlock(std::string_view db_path,
     db_.Close();
     return CoreStatus::kUnsupportedVersion;
   }
-  if (meta->version < VaultMeta::kMinSupportedVersion) {
+  // Out-of-range KDF parameters can only come from a damaged or tampered
+  // file; refuse them before running Argon2 with them.
+  if (meta->version < VaultMeta::kMinSupportedVersion ||
+      !Crypto::IsValidKdfParams(meta->kdf_params)) {
     db_.Close();
     return CoreStatus::kCorrupted;
   }
@@ -246,7 +249,8 @@ CoreStatus Core::ChangeMasterPassword(
   if (!IsOpen()) {
     return CoreStatus::kLocked;
   }
-  if (new_password.empty()) {
+  if (new_password.empty() ||
+      (kdf_params.has_value() && !Crypto::IsValidKdfParams(*kdf_params))) {
     return CoreStatus::kInvalidArgument;
   }
 

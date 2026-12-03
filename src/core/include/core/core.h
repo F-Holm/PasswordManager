@@ -99,7 +99,8 @@ class Core {
   // stored in the vault. Replaces any previously open vault.
   //
   // kAlreadyExists if `db_path` already holds a vault (or accounts);
-  // kInvalidArgument if the password is empty or `kdf_params` are invalid.
+  // kInvalidArgument if the password is empty or `kdf_params` are not
+  // Crypto::IsValidKdfParams (e.g. above Crypto::kMaxKdfParams).
   CoreStatus Create(
       std::string_view db_path, std::string_view master_password,
       const Crypto::KdfParams& kdf_params = Crypto::kDefaultKdfParams);
@@ -108,7 +109,8 @@ class Core {
   //
   // kNotFound if there is no vault at `db_path`; kWrongPassword if the
   // password does not open it; kUnsupportedVersion if a newer version of the
-  // program wrote it; kCorrupted if its metadata is unusable.
+  // program wrote it; kCorrupted if its metadata is unusable, including KDF
+  // parameters out of range (checked before deriving anything).
   CoreStatus Unlock(std::string_view db_path, std::string_view master_password);
   // Replaces the master password of the open vault. `current_password` must
   // open the vault. Every account is re-encrypted under a key derived from

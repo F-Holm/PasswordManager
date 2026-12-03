@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -529,6 +530,45 @@ TEST_F(CoreTest, CreateRejectsInvalidKdfParams) {
   EXPECT_FALSE(core.IsOpen());
 }
 
+TEST_F(CoreTest, CreateRejectsKdfParamsAboveTheLimits) {
+  const Crypto::KdfParams max = Crypto::kMaxKdfParams;
+  Core core;
+  EXPECT_EQ(core.Create(test_file, kPassword,
+                        {.memory_kib = max.memory_kib + 1,
+                         .iterations = 1,
+                         .parallelism = 1}),
+            CoreStatus::kInvalidArgument);
+  EXPECT_EQ(core.Create(test_file, kPassword,
+                        {.memory_kib = 64,
+                         .iterations = max.iterations + 1,
+                         .parallelism = 1}),
+            CoreStatus::kInvalidArgument);
+  EXPECT_EQ(core.Create(test_file, kPassword,
+                        {.memory_kib = 1024,
+                         .iterations = 1,
+                         .parallelism = max.parallelism + 1}),
+            CoreStatus::kInvalidArgument);
+  EXPECT_FALSE(core.IsOpen());
+  EXPECT_FALSE(std::filesystem::exists(test_file));
+}
+
+TEST_F(CoreTest, UnlockRejectsTamperedKdfParamsWithoutRunningArgon2) {
+  {
+    Core core;
+    ASSERT_EQ(core.Create(test_file, kPassword, kTestKdf), CoreStatus::kOk);
+  }
+  {
+    DB db;
+    ASSERT_TRUE(db.Open(test_file));
+    VaultMeta meta = db.GetMeta().value();
+    meta.kdf_params.memory_kib = std::uint32_t{64} << 20;  // 64 GiB
+    ASSERT_EQ(db.UpdateMeta(meta), DBStatus::kOk);
+  }
+  Core core;
+  EXPECT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kCorrupted);
+  EXPECT_FALSE(core.IsOpen());
+}
+
 TEST_F(CoreTest, CreateFailsIfVaultAlreadyExists) {
   {
     Core core;
@@ -794,6 +834,18 @@ class CoreChangePasswordTest : public CoreTest {
     return db.GetMeta().value();
   }
 };
+
+TEST_F(CoreChangePasswordTest, RejectsKdfParamsAboveTheLimits) {
+  Core core;
+  Populate(core);
+  Crypto::KdfParams too_costly = kTestKdf;
+  too_costly.iterations = Crypto::kMaxKdfParams.iterations + 1;
+  EXPECT_EQ(core.ChangeMasterPassword(kPassword, kNewPassword, too_costly),
+            CoreStatus::kInvalidArgument);
+
+  core.Close();
+  EXPECT_EQ(core.Unlock(test_file, kPassword), CoreStatus::kOk);
+}
 
 TEST_F(CoreChangePasswordTest, NewPasswordOpensEverythingAndOldOneFails) {
   {

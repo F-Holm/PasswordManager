@@ -82,6 +82,14 @@ typedef struct CoreAccountDraft CoreAccountDraft;
 
 // Argon2id cost parameters used to derive a new vault's master key:
 // memory in KiB (at least 8 per lane), passes and lanes (at least 1 each).
+// Each is capped (kCoreMaxKdf*) so that a tampered vault cannot make opening
+// it hang or exhaust memory; parameters outside these bounds are rejected.
+enum {
+  kCoreMinKdfMemoryKibPerLane = 8,
+  kCoreMaxKdfMemoryKib = 1048576, /* 1 GiB */
+  kCoreMaxKdfIterations = 16,
+  kCoreMaxKdfParallelism = 16
+};
 typedef struct CoreKdfParams {
   uint32_t memory_kib;
   uint32_t iterations;

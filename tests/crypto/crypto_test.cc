@@ -241,6 +241,45 @@ TEST(KDFTest, RejectsInvalidParams) {
   EXPECT_FALSE(Crypto::Kdf(password, salt, Crypto::KdfParams{8, 1, 0}, key));
 }
 
+TEST(KDFTest, RejectsParamsAboveTheLimits) {
+  const auto password = ToByteSpan("my_secure_password");
+  const auto salt = ToByteSpan("random_salt");
+  std::array<std::byte, 32> key{};
+  // Rejected up front: nothing close to 4 GiB is ever allocated.
+  EXPECT_FALSE(
+      Crypto::Kdf(password, salt, Crypto::KdfParams{0xFFFFFFFFU, 1, 1}, key));
+  EXPECT_FALSE(Crypto::Kdf(password, salt, Crypto::KdfParams{8, 1000, 1}, key));
+}
+
+TEST(KdfParamsTest, AcceptsTheBoundsAndTheDefaults) {
+  EXPECT_TRUE(Crypto::IsValidKdfParams(Crypto::kDefaultKdfParams));
+  EXPECT_TRUE(Crypto::IsValidKdfParams(Crypto::kMaxKdfParams));
+  EXPECT_TRUE(
+      Crypto::IsValidKdfParams({.memory_kib = Crypto::kMinKdfMemoryKibPerLane,
+                                .iterations = 1,
+                                .parallelism = 1}));
+}
+
+TEST(KdfParamsTest, RejectsEverythingOutOfRange) {
+  const Crypto::KdfParams max = Crypto::kMaxKdfParams;
+  EXPECT_FALSE(Crypto::IsValidKdfParams(
+      {.memory_kib = max.memory_kib + 1, .iterations = 1, .parallelism = 1}));
+  EXPECT_FALSE(Crypto::IsValidKdfParams(
+      {.memory_kib = 64, .iterations = max.iterations + 1, .parallelism = 1}));
+  EXPECT_FALSE(Crypto::IsValidKdfParams({.memory_kib = 1024,
+                                         .iterations = 1,
+                                         .parallelism = max.parallelism + 1}));
+  EXPECT_FALSE(Crypto::IsValidKdfParams(
+      {.memory_kib = 64, .iterations = 0, .parallelism = 1}));
+  EXPECT_FALSE(Crypto::IsValidKdfParams(
+      {.memory_kib = 64, .iterations = 1, .parallelism = 0}));
+  // Less than kMinKdfMemoryKibPerLane per lane.
+  EXPECT_FALSE(Crypto::IsValidKdfParams(
+      {.memory_kib = (Crypto::kMinKdfMemoryKibPerLane * 4) - 1,
+       .iterations = 1,
+       .parallelism = 4}));
+}
+
 // --- SecureClear Tests ---
 
 TEST(SecureClearTest, ZerosOutBuffer) {
