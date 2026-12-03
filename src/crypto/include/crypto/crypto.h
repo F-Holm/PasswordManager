@@ -59,4 +59,15 @@ void* SecureAlloc(std::size_t size) noexcept;
 // Wipes and frees memory from SecureAlloc. Aborts the process if the canary
 // after the block was overwritten. Null is a no-op.
 void SecureFree(void* ptr) noexcept;
+
+// Page protection of memory from SecureAlloc. kReadWrite is the zero value,
+// so an empty SecureBuffer is all zero bytes.
+enum class SecureAccess : std::uint8_t {
+  kReadWrite = 0,  // The state after SecureAlloc.
+  kReadOnly,       // Writes crash the process.
+  kNone,           // Any access crashes the process.
+};
+// Applies `access` to the whole block at `ptr` (from SecureAlloc). Returns
+// false, changing nothing, if `ptr` is null or the OS cannot protect pages.
+bool SecureProtect(void* ptr, SecureAccess access) noexcept;
 }  // namespace Crypto

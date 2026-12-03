@@ -66,3 +66,16 @@ void* Crypto::SecureAlloc(std::size_t size) noexcept {
 void Crypto::SecureFree(void* ptr) noexcept {
   secure_free(static_cast<uint8_t*>(ptr));
 }
+
+bool Crypto::SecureProtect(void* ptr, SecureAccess access) noexcept {
+  auto* const bytes = static_cast<uint8_t*>(ptr);
+  switch (access) {
+    case SecureAccess::kNone:
+      return secure_noaccess(bytes);
+    case SecureAccess::kReadOnly:
+      return secure_readonly(bytes);
+    case SecureAccess::kReadWrite:
+      return secure_readwrite(bytes);
+  }
+  return false;
+}
