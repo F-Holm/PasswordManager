@@ -237,6 +237,35 @@ pub unsafe extern "C" fn secure_free(ptr: *mut u8) {
     unsafe { libsodium_sys::sodium_free(ptr.cast()) };
 }
 
+/// Makes memory from `secure_alloc` inaccessible: any read or write
+/// crashes the process until `secure_readonly` or `secure_readwrite` is
+/// called. Returns false if `ptr` is null or the OS cannot protect pages.
+#[allow(clippy::missing_safety_doc)]
+#[no_mangle]
+pub unsafe extern "C" fn secure_noaccess(ptr: *mut u8) -> bool {
+    // SAFETY: the caller passes a pointer obtained from secure_alloc.
+    !ptr.is_null() && unsafe { libsodium_sys::sodium_mprotect_noaccess(ptr.cast()) } == 0
+}
+
+/// Makes memory from `secure_alloc` read-only: writes crash the process.
+/// Returns false if `ptr` is null or the OS cannot protect pages.
+#[allow(clippy::missing_safety_doc)]
+#[no_mangle]
+pub unsafe extern "C" fn secure_readonly(ptr: *mut u8) -> bool {
+    // SAFETY: the caller passes a pointer obtained from secure_alloc.
+    !ptr.is_null() && unsafe { libsodium_sys::sodium_mprotect_readonly(ptr.cast()) } == 0
+}
+
+/// Makes memory from `secure_alloc` readable and writable again (its state
+/// after allocation). Returns false if `ptr` is null or the OS cannot
+/// protect pages.
+#[allow(clippy::missing_safety_doc)]
+#[no_mangle]
+pub unsafe extern "C" fn secure_readwrite(ptr: *mut u8) -> bool {
+    // SAFETY: the caller passes a pointer obtained from secure_alloc.
+    !ptr.is_null() && unsafe { libsodium_sys::sodium_mprotect_readwrite(ptr.cast()) } == 0
+}
+
 // --- Tests ---
 
 #[cfg(test)]
@@ -717,5 +746,32 @@ mod tests {
     #[test]
     fn test_secure_free_null_is_noop() {
         unsafe { secure_free(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn test_secure_protect_null_is_rejected() {
+        unsafe {
+            assert!(!secure_noaccess(std::ptr::null_mut()));
+            assert!(!secure_readonly(std::ptr::null_mut()));
+            assert!(!secure_readwrite(std::ptr::null_mut()));
+        }
+    }
+
+    #[test]
+    fn test_secure_protect_round_trip() {
+        const LEN: usize = 32;
+        let ptr = secure_alloc(LEN);
+        assert!(!ptr.is_null());
+        unsafe {
+            assert!(secure_noaccess(ptr));
+            assert!(secure_readonly(ptr));
+            assert_eq!(*ptr, 0xdb); // sodium_malloc's fill byte, still readable
+            assert!(secure_readwrite(ptr));
+            *ptr = 7;
+            assert_eq!(*ptr, 7);
+            // Freeing works from any protection state.
+            assert!(secure_noaccess(ptr));
+            secure_free(ptr);
+        }
     }
 }

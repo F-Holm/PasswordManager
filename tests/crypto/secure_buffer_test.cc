@@ -167,3 +167,107 @@ TEST(SecureBufferTest, MemoryIsLocked) {
   EXPECT_GE(*during - *before, static_cast<long>(kSize >> 10));
 }
 #endif
+
+TEST(SecureBufferAccessTest, StartsReadWrite) {
+  const SecureBuffer buffer(16);
+  EXPECT_EQ(buffer.Access(), Crypto::SecureAccess::kReadWrite);
+}
+
+TEST(SecureBufferAccessTest, EmptyBufferAcceptsAnyAccess) {
+  SecureBuffer buffer;
+  EXPECT_TRUE(buffer.SetAccess(Crypto::SecureAccess::kNone));
+  EXPECT_EQ(buffer.Access(), Crypto::SecureAccess::kReadWrite);
+}
+
+TEST(SecureBufferAccessTest, ReadOnlyIsReadable) {
+  SecureBuffer buffer(16);
+  buffer.Bytes()[3] = std::byte{0x5A};
+  ASSERT_TRUE(buffer.SetAccess(Crypto::SecureAccess::kReadOnly));
+  EXPECT_EQ(std::as_const(buffer).Bytes()[3], std::byte{0x5A});
+}
+
+TEST(SecureBufferAccessTest, ScopedAccessRestoresPreviousAccess) {
+  SecureBuffer buffer(16);
+  buffer.Bytes()[0] = std::byte{0x42};
+  ASSERT_TRUE(buffer.SetAccess(Crypto::SecureAccess::kNone));
+  {
+    const SecureBuffer::ScopedAccess read(buffer,
+                                          Crypto::SecureAccess::kReadOnly);
+    ASSERT_TRUE(read.Ok());
+    EXPECT_EQ(buffer.Access(), Crypto::SecureAccess::kReadOnly);
+    EXPECT_EQ(std::as_const(buffer).Bytes()[0], std::byte{0x42});
+    {
+      const SecureBuffer::ScopedAccess write(buffer,
+                                             Crypto::SecureAccess::kReadWrite);
+      ASSERT_TRUE(write.Ok());
+      buffer.Bytes()[0] = std::byte{0x43};
+    }
+    EXPECT_EQ(buffer.Access(), Crypto::SecureAccess::kReadOnly);
+    EXPECT_EQ(std::as_const(buffer).Bytes()[0], std::byte{0x43});
+  }
+  EXPECT_EQ(buffer.Access(), Crypto::SecureAccess::kNone);
+}
+
+TEST(SecureBufferAccessTest, MoveKeepsAccess) {
+  SecureBuffer source(16);
+  ASSERT_TRUE(source.SetAccess(Crypto::SecureAccess::kNone));
+  SecureBuffer moved(std::move(source));
+  EXPECT_EQ(moved.Access(), Crypto::SecureAccess::kNone);
+  // NOLINTNEXTLINE(bugprone-use-after-move): checking the moved-from state.
+  EXPECT_EQ(source.Access(), Crypto::SecureAccess::kReadWrite);
+
+  SecureBuffer target(8);
+  target = std::move(moved);
+  EXPECT_EQ(target.Access(), Crypto::SecureAccess::kNone);
+}
+
+TEST(SecureBufferAccessTest, InaccessibleBufferCanBeReleased) {
+  SecureBuffer buffer(16);
+  ASSERT_TRUE(buffer.SetAccess(Crypto::SecureAccess::kNone));
+  buffer.Reset();
+  EXPECT_TRUE(buffer.Empty());
+  EXPECT_EQ(buffer.Access(), Crypto::SecureAccess::kReadWrite);
+
+  SecureBuffer destroyed(16);
+  ASSERT_TRUE(destroyed.SetAccess(Crypto::SecureAccess::kNone));
+}  // Destroyed while inaccessible.
+
+TEST(SecureBufferAccessDeathTest, ReadingInaccessibleBufferCrashes) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(
+      {
+        SecureBuffer buffer(16);
+        (void)buffer.SetAccess(Crypto::SecureAccess::kNone);
+        const volatile std::byte* data = buffer.Bytes().data();
+        (void)data[0];
+      },
+      "");
+}
+
+TEST(SecureBufferAccessDeathTest, WritingReadOnlyBufferCrashes) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(
+      {
+        SecureBuffer buffer(16);
+        (void)buffer.SetAccess(Crypto::SecureAccess::kReadOnly);
+        volatile std::byte* data = buffer.Bytes().data();
+        data[0] = std::byte{1};
+      },
+      "");
+}
+
+TEST(SecureBufferAccessDeathTest, ReadingAfterScopedAccessEndsCrashes) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_DEATH(
+      {
+        SecureBuffer buffer(16);
+        (void)buffer.SetAccess(Crypto::SecureAccess::kNone);
+        {
+          const SecureBuffer::ScopedAccess read(
+              buffer, Crypto::SecureAccess::kReadOnly);
+        }
+        const volatile std::byte* data = buffer.Bytes().data();
+        (void)data[0];
+      },
+      "");
+}

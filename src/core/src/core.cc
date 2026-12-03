@@ -179,7 +179,7 @@ CoreStatus Core::Create(std::string_view db_path,
     return status;
   }
 
-  master_key_ = std::move(key);
+  AdoptKey(std::move(key));
   key_epoch_ = meta.key_epoch;
   SnapshotDataVersion();
   return CoreStatus::kOk;
@@ -217,7 +217,7 @@ CoreStatus Core::Unlock(std::string_view db_path,
     return CoreStatus::kWrongPassword;
   }
 
-  master_key_ = std::move(key);
+  AdoptKey(std::move(key));
   key_epoch_ = meta->key_epoch;
   SnapshotDataVersion();
   return CoreStatus::kOk;
@@ -306,11 +306,17 @@ CoreStatus Core::ChangeMasterPassword(
     return result != CoreStatus::kOk ? result : FromDBStatus(db_status);
   }
 
-  master_key_ = std::move(new_key);
+  AdoptKey(std::move(new_key));
   key_epoch_ = new_meta.key_epoch;
   ClearIndex();
   ClearAccount();
   return CoreStatus::kOk;
+}
+
+void Core::AdoptKey(SecureBuffer key) noexcept {
+  master_key_ = std::move(key);
+  // Where the OS cannot protect pages the key simply stays readable.
+  (void)master_key_.SetAccess(Crypto::SecureAccess::kNone);
 }
 
 SecureBuffer Core::NewKey() {
@@ -371,8 +377,6 @@ bool Core::Encode(KeyView key, const AccountPlain& account,
   out.SetZero();
   out.uid = uid;
 
-  std::memcpy(out.description.data(), account.description.data(),
-              out.description.size());
   // Padded, so the ciphertext size does not tell how many fields there are.
   account.fields.Serialize(out.data);
 
@@ -385,10 +389,17 @@ bool Core::Encode(KeyView key, const AccountPlain& account,
     return false;
   }
 
+  // Encrypt the description in a guarded scratch buffer, so its plaintext
+  // never lands in `out`, which lives in ordinary memory.
+  SecureBuffer description(out.description.size());
+  std::memcpy(description.Bytes().data(), account.description.data(),
+              description.Size());
   const bool description_ok =
       Crypto::Encrypt(key.data(), out.iv_description.data(),
-                      AccountAad(kDescriptionAad, out.uid),
-                      std::span(out.description), out.tag_description.data());
+                      AccountAad(kDescriptionAad, out.uid), description.Bytes(),
+                      out.tag_description.data());
+  std::memcpy(out.description.data(), description.Bytes().data(),
+              out.description.size());
   const bool data_ok = Crypto::Encrypt(key.data(), out.iv_data.data(),
                                        AccountAad(kDataAad, out.uid),
                                        out.data.Bytes(), out.tag_data.data());
@@ -400,39 +411,46 @@ bool Core::Decode(KeyView key, AccountBinary& binary, AccountPlain& out) {
   if (!IsValidPaddedSize(binary.data.Size())) {
     return false;
   }
-  const bool description_ok = Crypto::Decrypt(
-      key.data(), binary.iv_description.data(),
-      AccountAad(kDescriptionAad, binary.uid), std::span(binary.description),
-      binary.tag_description.data());
+  // Decrypt the description inside `out` (guarded memory) rather than in
+  // `binary`, which lives in ordinary memory. The data is already guarded:
+  // binary.data is a SecureBuffer.
+  const std::span<std::byte> description =
+      std::as_writable_bytes(std::span(out.description));
+  std::memcpy(description.data(), binary.description.data(),
+              description.size());
+  const bool description_ok =
+      Crypto::Decrypt(key.data(), binary.iv_description.data(),
+                      AccountAad(kDescriptionAad, binary.uid), description,
+                      binary.tag_description.data());
   const bool data_ok = Crypto::Decrypt(
       key.data(), binary.iv_data.data(), AccountAad(kDataAad, binary.uid),
       binary.data.Bytes(), binary.tag_data.data());
-  if (!description_ok || !data_ok) {
+  if (!description_ok || !data_ok ||
+      !AccountFields::Parse(binary.data.Bytes(), out.fields)) {
+    out.SetZero();
     return false;
   }
-
-  if (!AccountFields::Parse(binary.data.Bytes(), out.fields)) {
-    return false;
-  }
-  std::memcpy(out.description.data(), binary.description.data(),
-              out.description.size());
   return true;
 }
 
-bool Core::DecodeDescription(AccountIndex& index, AccountEntry& out) const {
-  const bool ok = Crypto::Decrypt(
-      View(master_key_).data(), index.iv_description.data(),
-      AccountAad(kDescriptionAad, index.uid), std::span(index.description),
-      index.tag_description.data());
+bool Core::DecodeDescription(const AccountIndex& index,
+                             AccountEntry& out) const {
+  // Decrypt inside `out` (guarded memory, see LoadIndex), never in `index`.
+  const std::span<std::byte> description =
+      std::as_writable_bytes(std::span(out.description));
+  std::memcpy(description.data(), index.description.data(), description.size());
+  const bool ok =
+      Crypto::Decrypt(View(master_key_).data(), index.iv_description.data(),
+                      AccountAad(kDescriptionAad, index.uid), description,
+                      index.tag_description.data());
   if (!ok) {
+    out.SetZero();
     return false;
   }
 
   out.id = index.id;
   out.position = index.position;
   out.revision = index.revision;
-  std::memcpy(out.description.data(), index.description.data(),
-              out.description.size());
   return true;
 }
 
@@ -492,8 +510,11 @@ CoreStatus Core::AddAccount(const AccountPlain& account, std::int64_t* out_id) {
   }
 
   AccountBinary binary;
-  if (!Encode(View(master_key_), account, uid, binary)) {
-    return CoreStatus::kError;
+  {
+    const KeyReader key(*this);
+    if (!key.Ok() || !Encode(View(master_key_), account, uid, binary)) {
+      return CoreStatus::kError;
+    }
   }
 
   std::int64_t id = -1;
@@ -518,7 +539,9 @@ CoreStatus Core::EditAccount(std::int64_t id, std::int64_t expected_revision,
     }
 
     AccountBinary binary;
-    if (!Encode(View(master_key_), account, current->uid, binary)) {
+    const KeyReader key(*this);
+    if (!key.Ok() ||
+        !Encode(View(master_key_), account, current->uid, binary)) {
       return CoreStatus::kError;
     }
     return FromDBStatus(db_.UpdateAccount(id, expected_revision, binary));
@@ -567,11 +590,17 @@ CoreStatus Core::LoadIndex() {
   }
   index_.reserve(raw->size());
   bool undecryptable = false;
-  for (AccountIndex& entry : *raw) {
-    // Decrypt straight into the guarded index, never into a temporary.
-    if (!DecodeDescription(entry, index_.emplace_back())) {
-      index_.pop_back();
-      undecryptable = true;
+  {
+    const KeyReader key(*this);
+    if (!key.Ok()) {
+      return CoreStatus::kError;
+    }
+    for (const AccountIndex& entry : *raw) {
+      // Decrypt straight into the guarded index, never into a temporary.
+      if (!DecodeDescription(entry, index_.emplace_back())) {
+        index_.pop_back();
+        undecryptable = true;
+      }
     }
   }
   // Entries that fail authentication are usually corrupted, but they all
@@ -659,7 +688,16 @@ std::expected<const AccountPlain*, CoreStatus> Core::GetAccount(
   }
 
   loaded_account_ = MakeSecureUnique<AccountPlain>();
-  if (!Decode(View(master_key_), *binary, *loaded_account_)) {
+  bool decoded = false;
+  {
+    const KeyReader key(*this);
+    if (!key.Ok()) {
+      ClearAccount();
+      return std::unexpected(CoreStatus::kError);
+    }
+    decoded = Decode(View(master_key_), *binary, *loaded_account_);
+  }
+  if (!decoded) {
     ClearAccount();
     return std::unexpected(KeyIsStale() ? CoreStatus::kLocked
                                         : CoreStatus::kCorrupted);

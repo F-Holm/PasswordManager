@@ -25,7 +25,8 @@ SecureBuffer::~SecureBuffer() noexcept {
 
 SecureBuffer::SecureBuffer(SecureBuffer&& other) noexcept
     : data_(std::exchange(other.data_, nullptr)),
-      size_(std::exchange(other.size_, 0)) {
+      size_(std::exchange(other.size_, 0)),
+      access_(std::exchange(other.access_, Crypto::SecureAccess::kReadWrite)) {
 }
 
 SecureBuffer& SecureBuffer::operator=(SecureBuffer&& other) noexcept {
@@ -33,6 +34,7 @@ SecureBuffer& SecureBuffer::operator=(SecureBuffer&& other) noexcept {
     Reset();
     data_ = std::exchange(other.data_, nullptr);
     size_ = std::exchange(other.size_, 0);
+    access_ = std::exchange(other.access_, Crypto::SecureAccess::kReadWrite);
   }
   return *this;
 }
@@ -54,8 +56,42 @@ bool SecureBuffer::Empty() const noexcept {
 }
 
 void SecureBuffer::Reset() noexcept {
-  // SecureFree wipes the block before releasing it.
+  // SecureFree makes the block writable again, whatever its access, and
+  // wipes it before releasing it.
   Crypto::SecureFree(data_);
   data_ = nullptr;
   size_ = 0;
+  access_ = Crypto::SecureAccess::kReadWrite;
+}
+
+bool SecureBuffer::SetAccess(Crypto::SecureAccess access) noexcept {
+  if (data_ == nullptr) {
+    return true;
+  }
+  if (!Crypto::SecureProtect(data_, access)) {
+    return false;
+  }
+  access_ = access;
+  return true;
+}
+
+Crypto::SecureAccess SecureBuffer::Access() const noexcept {
+  return access_;
+}
+
+SecureBuffer::ScopedAccess::ScopedAccess(SecureBuffer& buffer,
+                                         Crypto::SecureAccess access) noexcept
+    : buffer_(buffer),
+      previous_(buffer.Access()),
+      ok_(buffer.SetAccess(access)) {
+}
+
+SecureBuffer::ScopedAccess::~ScopedAccess() noexcept {
+  if (ok_) {
+    (void)buffer_.SetAccess(previous_);
+  }
+}
+
+bool SecureBuffer::ScopedAccess::Ok() const noexcept {
+  return ok_;
 }

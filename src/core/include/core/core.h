@@ -200,12 +200,32 @@ class Core {
 
   DB db_;
   // Crypto::Size::kKey bytes while a vault is open, empty otherwise. Lives
-  // in guarded memory, like every key derived on the way to it.
+  // in guarded memory, like every key derived on the way to it, and is kept
+  // inaccessible (SecureAccess::kNone) except while an operation reads it
+  // through a KeyReader. The index and the loaded account stay readable:
+  // callers read them at any time through Index() and CurrentAccount().
   SecureBuffer master_key_;
   std::int64_t key_epoch_ = 0;
   // DB::DataVersion() as of the last unlock, LoadIndex or
   // CheckExternalChanges.
   std::int64_t data_version_ = 0;
+
+  // Makes `key` the master key and locks it away until it is read.
+  void AdoptKey(SecureBuffer key) noexcept;
+  // Makes the master key readable for the lifetime of the object. Check
+  // Ok() before reading it.
+  class KeyReader {
+   public:
+    explicit KeyReader(Core& core) noexcept
+        : access_(core.master_key_, Crypto::SecureAccess::kReadOnly) {
+    }
+    [[nodiscard]] bool Ok() const noexcept {
+      return access_.Ok();
+    }
+
+   private:
+    SecureBuffer::ScopedAccess access_;
+  };
 
   // Records the current DB::DataVersion() in data_version_.
   void SnapshotDataVersion();
@@ -243,5 +263,7 @@ class Core {
                      AccountBinary& out);
   // Decrypts `binary` in place with `key` and copies it into `out`.
   static bool Decode(KeyView key, AccountBinary& binary, AccountPlain& out);
-  bool DecodeDescription(AccountIndex& index, AccountEntry& out) const;
+  // Decrypts the description of `index` into `out`. `index` is left as it
+  // was: the plaintext only ever exists in `out`.
+  bool DecodeDescription(const AccountIndex& index, AccountEntry& out) const;
 };
