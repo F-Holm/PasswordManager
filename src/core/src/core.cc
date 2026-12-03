@@ -184,6 +184,7 @@ CoreStatus Core::Create(std::string_view db_path,
 
   AdoptKey(std::move(key));
   key_epoch_ = meta.key_epoch;
+  db_path_ = db_path;
   SnapshotDataVersion();
   return CoreStatus::kOk;
 }
@@ -237,6 +238,7 @@ CoreStatus Core::Unlock(std::string_view db_path,
 
   AdoptKey(std::move(key));
   key_epoch_ = meta->key_epoch;
+  db_path_ = db_path;
   SnapshotDataVersion();
   return CoreStatus::kOk;
 }
@@ -414,12 +416,35 @@ bool Core::CheckVerifier(KeyView key, const VaultMeta& meta) {
 }
 
 void Core::Close() noexcept {
+  Lock();
+  db_path_.clear();
+}
+
+void Core::Lock() noexcept {
   db_.Close();
   master_key_.Reset();
   key_epoch_ = 0;
   data_version_ = 0;
   ClearIndex();
   ClearAccount();
+}
+
+bool Core::IsLocked() const noexcept {
+  return !db_path_.empty() && !IsOpen();
+}
+
+CoreStatus Core::UnlockLocked(std::string_view master_password) {
+  if (db_path_.empty()) {
+    return CoreStatus::kNotFound;
+  }
+  // Unlock starts by closing, which forgets the path: keep a copy so a
+  // failed attempt leaves the session locked on the same vault.
+  std::string path = db_path_;
+  const CoreStatus status = Unlock(path, master_password);
+  if (status != CoreStatus::kOk) {
+    db_path_ = std::move(path);
+  }
+  return status;
 }
 
 bool Core::IsOpen() const noexcept {
@@ -536,8 +561,8 @@ CoreStatus Core::WriteWithCurrentKey(const std::function<CoreStatus()>& write) {
 
   if (stale_key) {
     // Our key no longer opens the vault: forget it so nothing is ever
-    // written with it, and make the caller unlock again.
-    Close();
+    // written with it, and make the caller unlock again (UnlockLocked).
+    Lock();
   }
   if (db_status != DBStatus::kOk) {
     return result != CoreStatus::kOk ? result : FromDBStatus(db_status);
@@ -548,7 +573,7 @@ CoreStatus Core::WriteWithCurrentKey(const std::function<CoreStatus()>& write) {
 bool Core::KeyIsStale() {
   const auto meta = db_.GetMeta();
   if (meta.has_value() && meta->key_epoch != key_epoch_) {
-    Close();
+    Lock();
     return true;
   }
   return false;
