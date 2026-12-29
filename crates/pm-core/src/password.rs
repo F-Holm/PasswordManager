@@ -1,4 +1,5 @@
 use pm_crypto::{SecretBytes, SecretString, fill_random};
+use zeroize::Zeroizing;
 
 use crate::{Error, Result};
 
@@ -107,10 +108,11 @@ fn random_below(bound: usize) -> Result<usize> {
         .checked_rem(bound)
         .ok_or(Error::InvalidPasswordOptions)?;
     let limit = 256_usize.saturating_sub(remainder);
+    // Each byte gives away a character, so it is wiped too.
+    let mut byte = Zeroizing::new([0]);
     loop {
-        let mut byte = [0];
-        fill_random(&mut byte)?;
-        let value = usize::from(u8::from_le_bytes(byte));
+        fill_random(byte.as_mut_slice())?;
+        let value = usize::from(u8::from_le_bytes(*byte));
         if value < limit {
             return value
                 .checked_rem(bound)
