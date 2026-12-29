@@ -56,6 +56,9 @@ pub enum Error {
     /// The account breaks one of the limits.
     #[error(transparent)]
     InvalidAccount(AccountError),
+    /// No password satisfies the options.
+    #[error("invalid password options")]
+    InvalidPasswordOptions,
     /// A cryptographic operation failed, usually for lack of memory.
     #[error(transparent)]
     Crypto(CryptoError),

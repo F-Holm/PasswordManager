@@ -32,12 +32,14 @@
 mod error;
 mod hardening;
 mod index;
+mod password;
 mod sealing;
 mod vault;
 
 pub use error::{Error, Result};
 pub use hardening::harden_process;
 pub use index::{Index, IndexEntry};
+pub use password::{MAX_PASSWORD_LENGTH, PasswordOptions, generate_password};
 pub use vault::{AccountRecord, LockedVault, Vault};
 
 pub use pm_crypto::{CryptoError, KdfParams, SecretString};
