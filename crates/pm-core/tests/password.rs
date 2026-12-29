@@ -3,14 +3,14 @@
 
 use std::collections::HashSet;
 
-use pm_core::{Error, MAX_PASSWORD_LENGTH, PasswordOptions, generate_password};
+use pm_core::{ALL_SYMBOLS, Error, MAX_PASSWORD_LENGTH, PasswordOptions, generate_password};
 
 const NOTHING: PasswordOptions = PasswordOptions {
     length: 20,
     digits: false,
     uppercase: false,
     lowercase: false,
-    symbols: false,
+    symbols: String::new(),
     exclude_ambiguous: false,
 };
 
@@ -34,24 +34,39 @@ fn every_enabled_class_appears_even_in_the_shortest_password() {
     }
 }
 
+/// Every character that shows up in many long passwords.
+fn seen(options: PasswordOptions) -> HashSet<char> {
+    let options = PasswordOptions {
+        length: MAX_PASSWORD_LENGTH,
+        ..options
+    };
+    (0..40)
+        .flat_map(|_| generate(&options).chars().collect::<Vec<_>>())
+        .collect()
+}
+
 #[test]
 fn every_character_of_the_enabled_classes_can_appear_and_no_other() {
-    let seen = |options: PasswordOptions| -> HashSet<char> {
-        let options = PasswordOptions {
-            length: MAX_PASSWORD_LENGTH,
-            ..options
-        };
-        (0..40)
-            .flat_map(|_| generate(&options).chars().collect::<Vec<_>>())
-            .collect()
-    };
     let digits = seen(PasswordOptions {
         digits: true,
         ..NOTHING
     });
     assert_eq!(digits, ('0'..='9').collect());
+    let lowercase = seen(PasswordOptions {
+        lowercase: true,
+        ..NOTHING
+    });
+    assert_eq!(lowercase, ('a'..='z').collect());
+    let alphanumeric = seen(PasswordOptions {
+        symbols: String::new(),
+        ..PasswordOptions::default()
+    });
+    assert_eq!(
+        alphanumeric,
+        ('0'..='z').filter(char::is_ascii_alphanumeric).collect()
+    );
     let symbols = seen(PasswordOptions {
-        symbols: true,
+        symbols: ALL_SYMBOLS.to_owned(),
         ..NOTHING
     });
     assert_eq!(
@@ -72,6 +87,34 @@ fn every_character_of_the_enabled_classes_can_appear_and_no_other() {
 }
 
 #[test]
+fn only_the_listed_symbols_appear() {
+    let options = PasswordOptions {
+        symbols: "!-_|".to_owned(),
+        ..NOTHING
+    };
+    assert_eq!(seen(options.clone()), "!-_|".chars().collect());
+    let clear = seen(PasswordOptions {
+        exclude_ambiguous: true,
+        ..options
+    });
+    assert_eq!(clear, "!-_".chars().collect());
+}
+
+#[test]
+fn repeating_a_symbol_does_not_make_it_more_likely() {
+    let options = PasswordOptions {
+        length: MAX_PASSWORD_LENGTH,
+        symbols: "!!!!!!!!!#".to_owned(),
+        ..NOTHING
+    };
+    let hashes: usize = (0..40)
+        .map(|_| generate(&options).matches('#').count())
+        .sum();
+    // Expected 5100 of 10200; if repetitions counted it would be 1020.
+    assert!((4500..=5700).contains(&hashes), "{hashes}");
+}
+
+#[test]
 fn the_guaranteed_characters_are_not_always_in_front() {
     let options = PasswordOptions {
         length: 4,
@@ -86,17 +129,33 @@ fn the_guaranteed_characters_are_not_always_in_front() {
 
 #[test]
 fn impossible_options_are_rejected() {
-    let all = PasswordOptions::default();
+    let with_length = |length| PasswordOptions {
+        length,
+        ..PasswordOptions::default()
+    };
+    let with_symbols = |symbols: &str| PasswordOptions {
+        symbols: symbols.to_owned(),
+        ..PasswordOptions::default()
+    };
     for options in [
         NOTHING,
-        PasswordOptions { length: 0, ..all },
-        PasswordOptions { length: 3, ..all },
+        with_length(0),
+        with_length(3),
+        with_length(MAX_PASSWORD_LENGTH + 1),
+        with_symbols("!a"),
+        with_symbols("!7"),
+        with_symbols("! "),
+        with_symbols("!\n"),
+        with_symbols("!ñ"),
         PasswordOptions {
-            length: MAX_PASSWORD_LENGTH + 1,
-            ..all
+            exclude_ambiguous: true,
+            ..with_symbols("|`")
         },
     ] {
         let result = generate_password(&options);
-        assert!(matches!(result, Err(Error::InvalidPasswordOptions)));
+        assert!(
+            matches!(result, Err(Error::InvalidPasswordOptions)),
+            "{options:?}"
+        );
     }
 }

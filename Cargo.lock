@@ -650,6 +650,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]
