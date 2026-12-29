@@ -9,8 +9,8 @@ mod sealed;
 
 pub use account::{
     Account, AccountBuilder, Field, FieldKind, MAX_DESCRIPTION_SIZE, MAX_ENCODED_FIELDS_SIZE,
-    MAX_FIELD_NAME_SIZE, MAX_FIELD_VALUE_SIZE, MIN_ENCODED_FIELDS_SIZE, decode_description,
-    is_valid_encoded_fields_size,
+    MAX_FIELD_NAME_SIZE, MAX_FIELD_VALUE_SIZE, MIN_ENCODED_FIELDS_SIZE,
+    is_valid_encoded_fields_size, parse_description,
 };
 pub use error::{AccountError, DecodeError};
 pub use id::{AccountId, KeyEpoch, Revision, Uid};
