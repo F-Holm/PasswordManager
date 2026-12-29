@@ -6,14 +6,16 @@ use crate::{Error, Result};
 /// Longest password that can be generated.
 pub const MAX_PASSWORD_LENGTH: usize = 255;
 
+/// Every symbol a password can contain: the ASCII punctuation.
+pub const ALL_SYMBOLS: &str = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+
 const DIGITS: &str = "0123456789";
 const UPPERCASE: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LOWERCASE: &str = "abcdefghijklmnopqrstuvwxyz";
-const SYMBOLS: &str = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
 const AMBIGUOUS: &str = "0Oo1lI|`'\"";
 
 /// What a generated password consists of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent checkboxes")]
 pub struct PasswordOptions {
     /// Number of characters, up to [`MAX_PASSWORD_LENGTH`].
@@ -24,9 +26,11 @@ pub struct PasswordOptions {
     pub uppercase: bool,
     /// Include lowercase ASCII letters.
     pub lowercase: bool,
-    /// Include ASCII punctuation.
-    pub symbols: bool,
-    /// Leave out characters that are easily confused, such as `0` and `O`.
+    /// The symbols to include, out of [`ALL_SYMBOLS`]; empty for none.
+    /// Repeating one does not make it more likely.
+    pub symbols: String,
+    /// Leave out characters that are easily confused, such as `0` and `O`,
+    /// even those listed in `symbols`.
     pub exclude_ambiguous: bool,
 }
 
@@ -38,43 +42,85 @@ impl Default for PasswordOptions {
             digits: true,
             uppercase: true,
             lowercase: true,
-            symbols: true,
+            symbols: ALL_SYMBOLS.to_owned(),
             exclude_ambiguous: false,
         }
     }
 }
 
 impl PasswordOptions {
-    /// The characters of each enabled class.
-    fn classes(&self) -> Vec<Vec<u8>> {
-        [
+    /// The characters of each enabled class, without repetitions.
+    fn classes(&self) -> Result<Vec<Vec<u8>>> {
+        if !self.symbols.chars().all(|c| ALL_SYMBOLS.contains(c)) {
+            return Err(Error::InvalidPasswordOptions);
+        }
+        let classes: Vec<Vec<u8>> = [
             (self.digits, DIGITS),
             (self.uppercase, UPPERCASE),
             (self.lowercase, LOWERCASE),
-            (self.symbols, SYMBOLS),
+            (!self.symbols.is_empty(), self.symbols.as_str()),
         ]
         .into_iter()
         .filter(|(enabled, _)| *enabled)
-        .map(|(_, characters)| {
-            characters
-                .bytes()
-                .filter(|byte| !self.exclude_ambiguous || !AMBIGUOUS.as_bytes().contains(byte))
-                .collect()
-        })
-        .collect()
+        .map(|(_, characters)| self.usable(characters))
+        .collect();
+        // Only symbols can run out, when all the listed ones are ambiguous.
+        if classes.is_empty() || classes.iter().any(Vec::is_empty) {
+            return Err(Error::InvalidPasswordOptions);
+        }
+        Ok(classes)
+    }
+
+    fn usable(&self, characters: &str) -> Vec<u8> {
+        let mut usable: Vec<u8> = characters
+            .bytes()
+            .filter(|byte| !self.exclude_ambiguous || !AMBIGUOUS.as_bytes().contains(byte))
+            .collect();
+        usable.sort_unstable();
+        usable.dedup();
+        usable
     }
 }
 
 /// Generates a random password with at least one character of every enabled
 /// class.
 ///
+/// ```
+/// use pm_core::{PasswordOptions, generate_password};
+///
+/// # fn main() -> Result<(), pm_core::Error> {
+/// // For a site that only accepts a few symbols.
+/// let password = generate_password(&PasswordOptions {
+///     length: 16,
+///     symbols: "!@#$".to_owned(),
+///     ..PasswordOptions::default()
+/// })?;
+/// assert_eq!(password.expose().len(), 16);
+///
+/// let pin = generate_password(&PasswordOptions {
+///     length: 6,
+///     uppercase: false,
+///     lowercase: false,
+///     symbols: String::new(),
+///     ..PasswordOptions::default()
+/// })?;
+/// assert!(pin.expose().bytes().all(|byte| byte.is_ascii_digit()));
+/// # Ok(())
+/// # }
+/// ```
+///
 /// # Errors
 ///
-/// [`Error::InvalidPasswordOptions`] if no class is enabled, or if the length
-/// is above the maximum or too short for one character of each class.
+/// [`Error::InvalidPasswordOptions`] if
+///
+/// - no class is enabled,
+/// - `symbols` has a character that is not in [`ALL_SYMBOLS`], or only
+///   ambiguous ones while those are excluded, or
+/// - the length is above the maximum or too short for one character of each
+///   class.
 pub fn generate_password(options: &PasswordOptions) -> Result<SecretString> {
-    let classes = options.classes();
-    if classes.is_empty() || !(classes.len()..=MAX_PASSWORD_LENGTH).contains(&options.length) {
+    let classes = options.classes()?;
+    if !(classes.len()..=MAX_PASSWORD_LENGTH).contains(&options.length) {
         return Err(Error::InvalidPasswordOptions);
     }
     let every_class = classes.concat();
