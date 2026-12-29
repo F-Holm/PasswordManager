@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
+use std::path::Path;
 
 use pm_storage::{StorageError, create_file, read_file};
 
@@ -38,4 +39,37 @@ fn missing_and_oversized_files_are_errors() {
         read_file(&path, 4),
         Err(StorageError::Corrupted(_))
     ));
+}
+
+#[test]
+fn unusable_paths_are_errors() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing").join("file");
+    for path in [Path::new(""), Path::new("nul\0byte"), &missing] {
+        assert!(
+            matches!(create_file(path, b"x"), Err(StorageError::Io(_))),
+            "{path:?}"
+        );
+    }
+    let result = read_file(Path::new("nul\0byte"), 10);
+    assert!(matches!(result, Err(StorageError::Io(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_directory_cannot_be_read_as_a_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let result = read_file(directory.path(), 1 << 20);
+    assert!(matches!(result, Err(StorageError::Io(_))));
+}
+
+/// The kernel's files stand in for ones that change size while being read:
+/// these claim to be empty or a whole page long, whatever they hold.
+#[cfg(target_os = "linux")]
+#[test]
+fn files_of_another_size_than_reported_are_errors() {
+    for path in ["/proc/self/status", "/sys/devices/system/cpu/online"] {
+        let result = read_file(Path::new(path), 1 << 20);
+        assert!(matches!(result, Err(StorageError::Corrupted(_))), "{path}");
+    }
 }
