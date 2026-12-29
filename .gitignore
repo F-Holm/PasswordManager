@@ -1,26 +1,8 @@
-# Build Directory
-build/
-install/
-package/
-
-# Docs
-docs/
-Doxyfile_temp
-
 # Rust
-Cargo.lock
 target/
-rust_*.h
-
-# Visual Studio
-.vs/
-out/
 
 # Visual Studio Code
 .vscode/
 
 # CLion
 .idea/
-
-# Python
-__pycache__
