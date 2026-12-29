@@ -642,12 +642,14 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "pm-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pm-crypto",
  "pm-model",
  "pm-storage",
  "rusqlite",
  "tempfile",
  "thiserror",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
