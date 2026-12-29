@@ -10,6 +10,10 @@ build *args:
 test *args:
     cargo test --workspace --locked {{args}}
 
+# Measure how much of the code the tests run (needs cargo-llvm-cov)
+coverage *args:
+    cargo llvm-cov --workspace --locked {{args}}
+
 # Format the code
 format:
     cargo fmt --all
