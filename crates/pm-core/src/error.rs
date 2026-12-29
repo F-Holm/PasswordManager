@@ -56,6 +56,9 @@ pub enum Error {
     /// The account breaks one of the limits.
     #[error(transparent)]
     InvalidAccount(AccountError),
+    /// The vault is larger than an export can be.
+    #[error("the vault is too large to export")]
+    ExportTooLarge,
     /// No password satisfies the options.
     #[error("invalid password options")]
     InvalidPasswordOptions,

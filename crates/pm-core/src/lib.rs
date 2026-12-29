@@ -30,6 +30,7 @@
 //! graphical frontend should run them on another thread.
 
 mod error;
+mod export;
 mod hardening;
 mod index;
 mod password;

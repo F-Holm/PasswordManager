@@ -292,7 +292,7 @@ impl Vault {
     }
 
     /// Reads a snapshot of the vault that is known to be under our key.
-    fn read<T>(
+    pub(crate) fn read<T>(
         &mut self,
         body: impl FnOnce(&Reader<'_>, &EncryptionKey) -> Result<T>,
     ) -> Result<T> {
@@ -307,7 +307,7 @@ impl Vault {
 
     /// Writes to the vault. The key is checked in the same transaction, so
     /// nothing is ever written under a key that was replaced.
-    fn write<T>(
+    pub(crate) fn write<T>(
         &mut self,
         body: impl FnOnce(&Writer<'_>, &EncryptionKey) -> Result<T>,
     ) -> Result<T> {
@@ -345,7 +345,7 @@ fn check_epoch(reader: &Reader<'_>, expected: KeyEpoch) -> Result<()> {
 }
 
 /// Loads and decrypts an account, blaming it for being unreadable.
-fn open_stored(
+pub(crate) fn open_stored(
     reader: &Reader<'_>,
     key: &EncryptionKey,
     id: AccountId,
