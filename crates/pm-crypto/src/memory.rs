@@ -192,6 +192,7 @@ mod tests {
         assert!(secret.as_slice().iter().all(|&b| b == 0));
         secret.as_mut_slice()[4999] = 7;
         assert_eq!(secret.as_slice()[4999], 7);
+        assert_eq!(secret.len(), 5000);
     }
 
     #[test]

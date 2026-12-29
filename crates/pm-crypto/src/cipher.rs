@@ -211,6 +211,11 @@ mod tests {
     }
 
     #[test]
+    fn debug_output_hides_the_key() {
+        assert_eq!(format!("{:?}", key(7)), "EncryptionKey([REDACTED])");
+    }
+
+    #[test]
     fn keys_can_move_to_another_thread() {
         let key = key(3);
         let mut data = *b"moved";
