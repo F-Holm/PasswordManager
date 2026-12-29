@@ -23,16 +23,20 @@
 //! # }
 //! ```
 //!
+//! Call [`harden_process`] once at startup, before unlocking anything.
+//!
 //! The core is synchronous and never talks to the user. Creating and
 //! unlocking a vault and changing its password are slow on purpose; a
 //! graphical frontend should run them on another thread.
 
 mod error;
+mod hardening;
 mod index;
 mod sealing;
 mod vault;
 
 pub use error::{Error, Result};
+pub use hardening::harden_process;
 pub use index::{Index, IndexEntry};
 pub use vault::{AccountRecord, LockedVault, Vault};
 
