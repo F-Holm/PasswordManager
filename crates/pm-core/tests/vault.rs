@@ -25,6 +25,17 @@ fn an_unlocked_vault_has_what_was_stored() {
     assert_eq!(vault.count().unwrap(), 1);
     assert_eq!(value(&mut vault, id), "s3cret");
     assert_eq!(descriptions(&mut vault), ["Bank"]);
+    assert!(!vault.index().unwrap().is_empty());
+    vault.remove(id).unwrap();
+    assert!(vault.index().unwrap().is_empty());
+}
+
+#[test]
+fn vaults_remember_where_they_are() {
+    let fixture = Fixture::new();
+    let vault = fixture.create();
+    assert_eq!(vault.path(), fixture.path);
+    assert_eq!(vault.lock().path(), fixture.path);
 }
 
 #[test]
@@ -270,4 +281,29 @@ fn debug_output_hides_secrets() {
             "{output}"
         );
     }
+}
+
+#[test]
+fn an_unreadable_account_can_be_removed_but_not_replaced() {
+    let fixture = Fixture::new();
+    let id = fixture.create().add(&account("damaged", "1")).unwrap();
+    fixture.tamper("UPDATE accounts SET uid = x'00'");
+    let mut vault = fixture.unlock();
+    let result = vault.overwrite(id, &account("new", "2"));
+    assert!(matches!(result, Err(Error::AccountDamaged(damaged)) if damaged == id));
+    vault.remove(id).unwrap();
+    assert_eq!(vault.count().unwrap(), 0);
+}
+
+#[test]
+fn an_unexpected_failure_of_the_database_is_reported() {
+    let fixture = Fixture::new();
+    let mut vault = fixture.create();
+    vault.add(&account("a", "1")).unwrap();
+    drop(vault);
+    fixture.tamper("CREATE UNIQUE INDEX one_account ON accounts(length(data))");
+    let mut vault = fixture.unlock();
+    let result = vault.add(&account("b", "2"));
+    assert!(matches!(result, Err(Error::Database(_))), "{result:?}");
+    assert_eq!(vault.count().unwrap(), 1);
 }

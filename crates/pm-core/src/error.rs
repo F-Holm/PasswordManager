@@ -119,3 +119,46 @@ impl From<DecodeError> for Error {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_errors_keep_their_meaning() {
+        let convert = |error: StorageError| Error::from(error);
+        assert!(matches!(convert(StorageError::Busy), Error::Busy));
+        assert!(matches!(convert(StorageError::NotAVault), Error::NotAVault));
+        assert!(matches!(
+            convert(StorageError::UnsupportedVersion(2)),
+            Error::UnsupportedVersion
+        ));
+        assert!(matches!(
+            convert(StorageError::Corrupted("what")),
+            Error::Corrupted("what")
+        ));
+        assert!(matches!(
+            convert(StorageError::Io(io::ErrorKind::StorageFull.into())),
+            Error::Io(error) if error.kind() == io::ErrorKind::StorageFull
+        ));
+    }
+
+    #[test]
+    fn lack_of_memory_is_reported_as_such_wherever_it_happens() {
+        for error in [
+            Error::from(CryptoError::OutOfMemory),
+            Error::from(AccountError::Crypto(CryptoError::OutOfMemory)),
+            Error::from(DecodeError::Crypto(CryptoError::OutOfMemory)),
+        ] {
+            assert!(matches!(error, Error::Crypto(CryptoError::OutOfMemory)));
+        }
+    }
+
+    #[test]
+    fn invalid_accounts_say_what_is_wrong() {
+        assert!(matches!(
+            Error::from(AccountError::FieldNameTooLong(3)),
+            Error::InvalidAccount(AccountError::FieldNameTooLong(3))
+        ));
+    }
+}

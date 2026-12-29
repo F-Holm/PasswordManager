@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use common::{Fixture, PASSWORD, account, cheap, descriptions, value};
 use pm_core::{Error, Vault};
+use pm_crypto::{EncryptionKey, Salt};
+use pm_model::export::{ExportHeader, ExportKeyInfo, PayloadWriter, payload_size};
 
 struct Exported {
     fixture: Fixture,
@@ -143,4 +145,57 @@ fn a_missing_export_is_reported_as_such() {
     let missing = exported.fixture.directory.path().join("missing");
     let result = target(&exported).import(missing, PASSWORD);
     assert!(matches!(result, Err(Error::FileNotFound)));
+}
+
+/// An export of `payload` that is encrypted correctly, whatever it holds.
+fn seal_export(mut payload: Vec<u8>) -> Vec<u8> {
+    let key_info = ExportKeyInfo {
+        salt: Salt::from_bytes([1; 16]),
+        kdf_params: cheap(),
+    };
+    let key =
+        EncryptionKey::derive(PASSWORD.as_bytes(), &key_info.salt, key_info.kdf_params).unwrap();
+    let seal = key.encrypt(&key_info.context(), &mut payload).unwrap();
+    let mut file = ExportHeader { key_info, seal }.encode();
+    file.append(&mut payload);
+    file
+}
+
+#[test]
+fn an_export_with_one_bad_account_adds_none() {
+    let exported = exported();
+    let mut target = target(&exported);
+    let good = account("good", "1");
+    let size = payload_size([good.encoded_fields().len(); 2]).unwrap();
+    let mut payload = vec![0; size];
+    let mut writer = PayloadWriter::new(&mut payload, 2).unwrap();
+    writer.push(&good).unwrap();
+    writer.push(&good).unwrap();
+
+    fs::write(&exported.file, seal_export(payload.clone())).unwrap();
+    assert_eq!(target.import(&exported.file, PASSWORD).unwrap(), 2);
+
+    // The padding at the end of the second account.
+    payload[size - 1] = 1;
+    for bad in [payload, vec![0; 3]] {
+        fs::write(&exported.file, seal_export(bad)).unwrap();
+        let result = target.import(&exported.file, PASSWORD);
+        assert!(matches!(result, Err(Error::Corrupted(_))));
+        assert_eq!(descriptions(&mut target), ["existing", "good", "good"]);
+    }
+}
+
+#[test]
+fn a_vault_too_large_to_export_is_refused() {
+    let fixture = Fixture::new();
+    drop(fixture.create());
+    // A view, so that the file need not be that large.
+    fixture.tamper(
+        "DROP TABLE accounts; \
+         CREATE VIEW accounts AS SELECT 1 AS id, 0 AS position, zeroblob(300000000) AS data;",
+    );
+    let file = fixture.directory.path().join("backup.pmexport");
+    let result = fixture.unlock().export(&file);
+    assert!(matches!(result, Err(Error::ExportTooLarge)), "{result:?}");
+    assert!(!file.exists());
 }
