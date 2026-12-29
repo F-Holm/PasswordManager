@@ -2,7 +2,19 @@
 
 Thank you for your interest in contributing to this project.
 
-This document focuses **exclusively** on how to write commit messages. A clean, consistent commit history is a hard requirement for this repository.
+It covers what the code must follow and how to write commit messages. A clean, consistent commit history is a hard requirement for this repository.
+
+---
+
+## Code
+
+Run `just ci` before opening a pull request; CI runs the same checks on Linux, macOS and Windows.
+
+* Library code never panics, prints or exits: it returns a typed error. The lints enforce this.
+* `unsafe` is denied. Guarded memory and process hardening are the exceptions, and every block says why it is sound.
+* Secrets live in `SecretBytes` or `SecretString`, never in a `String` or `Vec`, and never appear in `Debug` output.
+* Tests describe behaviour. Do not add one only to raise the coverage.
+* Files written by earlier versions must keep opening. If `tests/format.rs` fails, the format changed: do not regenerate its fixtures.
 
 ---
 
@@ -29,7 +41,7 @@ If a commit does not follow this convention, it **may be rejected**.
 feat(auth): add AES-256-GCM encryption
 fix(crypto): prevent IV reuse in GCM mode
 refactor(core): split storage from crypto layer
-build(cmake): add LibreSSL detection
+build(cargo): update rusqlite
 ```
 
 ---
@@ -48,7 +60,7 @@ The **type** describes the *kind of change* introduced by the commit.
 | `perf`     | Performance   | Performance improvements            |
 | `test`     | Tests         | Adding or modifying tests           |
 | `docs`     | Documentation | README, comments, guides            |
-| `build`    | Build System  | CMake, dependencies, toolchains     |
+| `build`    | Build System  | Cargo, dependencies, toolchains     |
 | `ci`       | CI/CD         | GitHub Actions, pipelines           |
 | `style`    | Formatting    | Whitespace, formatting, warnings    |
 | `chore`    | Maintenance   | Cleanup, scripts, tooling           |
@@ -65,10 +77,9 @@ Typical scopes:
 
 * `core`
 * `crypto`
-* `auth`
+* `model`
 * `storage`
-* `ui`
-* `cmake`
+* `cargo`
 * `docs`
 
 Examples:

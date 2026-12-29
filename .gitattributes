@@ -1,22 +1,5 @@
-* text eol=lf
+* text=auto eol=lf
 
-# Text
-*.ps1       text
-*.sh        text
-*.cmake     text
-*.txt       text
-*.json      text
-Dockerfile* text
-*.html      text
-*.cc        text
-*.h         text
-*.clang*    text
-.git*       text
-*.md        text
-*.py        text
-*.rs        text
-*.toml      text
-*.yaml      text
-*.docker*   text
-
-# Binary
+# Vault files used as test fixtures
+*.vault     binary
+*.pmexport  binary

@@ -1,81 +1,48 @@
-name: Unit Tests (Multi-platform)
+name: Pull request
 
 on:
   pull_request:
     branches: [ main, qa, dev ]
     # ready_for_review is not a default type: without it, marking a draft as
-    # ready would not run the tests.
+    # ready would not run the checks.
     types: [ opened, synchronize, reopened, ready_for_review ]
 
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  test:
+  check:
     if: github.event.pull_request.draft == false
-    name: Test on ${{ matrix.os }} (${{ matrix.name }})
+    name: Check on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            name: lint + asan
-            sanitizer: asan
-            extra_cmake_args: "-DENABLE_LINT=ON"
-          - os: ubuntu-latest
-            name: tsan
-            sanitizer: tsan
-          - os: macos-latest
-            name: asan
-            sanitizer: asan
-          - os: macos-latest
-            name: tsan
-            sanitizer: tsan
-          - os: windows-latest
-            name: no sanitizers
-            sanitizer: ""
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
+
       - name: Install just
         uses: taiki-e/install-action@just
 
-      # --- RUST SETUP ---
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
-      # --- C++ / LLVM / DOCUMENTATION DEPENDENCIES ---
-      - name: Install Dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt update
-          sudo apt install -y clang clangd lldb lld llvm clang-tidy clang-tools cmake ninja-build cppcheck lcov
+      - name: Check formatting
+        run: just format-check
 
-      - name: Install Dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install llvm cmake ninja cppcheck lcov
+      - name: Lint
+        run: just lint
 
-      - name: Install Dependencies (Windows)
-        if: runner.os == 'Windows'
-        # The runner image ships an older LLVM, which `choco install` leaves
-        # in place; its MSVC STL needs a newer Clang, so upgrade it.
-        run: |
-          choco install cmake ninja cppcheck
-          choco upgrade llvm
+      - name: Test
+        run: just test
 
-      # --- EXECUTION ---
-      - name: Run Execution Pipeline
-        if: matrix.sanitizer == ''
-        run: |
-          just config-dev
-          just build-dev
-          just test-dev
-
-      - name: Run Sanitizer Pipeline
-        if: matrix.sanitizer != ''
-        run: |
-          cmake --preset debug-${{ matrix.sanitizer }} ${{ matrix.extra_cmake_args }}
-          cmake --build --preset build-debug-${{ matrix.sanitizer }} --parallel
-          ctest --preset test-debug-${{ matrix.sanitizer }} -j4
+      - name: Build documentation
+        run: just docs
