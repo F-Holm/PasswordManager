@@ -15,6 +15,7 @@ The core of a password manager, written in Rust. It keeps accounts in an encrypt
 | `just build` | Builds every crate. Add `--release` for an optimized build. |
 | `just test` | Runs every test. |
 | `just coverage` | Measures how much of the code the tests run. Needs [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). |
+| `just coverage-check` | Fails if line, function or region coverage is below 90%. |
 | `just lint` | Runs Clippy and treats warnings as errors. |
 | `just format` | Formats the code. |
 | `just docs` | Generates the API documentation in `target/doc`. |
