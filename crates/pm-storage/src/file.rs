@@ -98,3 +98,37 @@ fn parent(path: &Path) -> Result<PathBuf> {
         .map(Path::to_path_buf)
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput).into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Something may take the name after it was found to be free.
+    #[test]
+    fn publishing_never_replaces_a_file_that_just_appeared() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("file");
+        let temporary = temporary_sibling(&path).unwrap();
+        fs::write(&path, "precious").unwrap();
+
+        let error = publish(temporary, &path).unwrap_err();
+        assert!(matches!(error, StorageError::FileAlreadyExists));
+        assert_eq!(fs::read(&path).unwrap(), b"precious");
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn publishing_reports_other_failures() {
+        let directory = tempfile::tempdir().unwrap();
+        let temporary = temporary_sibling(&directory.path().join("file")).unwrap();
+        let path = directory.path().join("missing").join("file");
+        let error = publish(temporary, &path).unwrap_err();
+        assert!(matches!(error, StorageError::Io(_)));
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_root_has_no_parent() {
+        assert!(matches!(parent(Path::new("/")), Err(StorageError::Io(_))));
+    }
+}

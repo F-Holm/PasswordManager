@@ -5,7 +5,7 @@ use pm_crypto::{KdfParams, Salt, Seal};
 use pm_model::export::{
     ExportHeader, ExportKeyInfo, HEADER_SIZE, PayloadReader, PayloadWriter, payload_size,
 };
-use pm_model::{Account, DecodeError, FieldKind};
+use pm_model::{Account, AccountError, DecodeError, FieldKind};
 use proptest::prelude::*;
 
 fn header() -> ExportHeader {
@@ -105,6 +105,29 @@ fn truncated_or_extended_payloads_end_in_one_error() {
     }
     payload.push(0);
     assert!(ends_in_error(&payload));
+}
+
+#[test]
+fn a_payload_holds_only_what_it_was_sized_for() {
+    let accounts = accounts();
+    let too_large = Err(AccountError::TooLarge);
+    assert_eq!(
+        PayloadWriter::new(&mut [0; 3], 0).map(drop),
+        too_large.clone()
+    );
+
+    let size = payload_size([accounts[0].encoded_fields().len()]).unwrap();
+    let mut buffer = vec![0; size];
+    let mut writer = PayloadWriter::new(&mut buffer, 1).unwrap();
+    writer.push(&accounts[0]).unwrap();
+    assert_eq!(writer.push(&accounts[0]), too_large.clone());
+
+    // Ending in the description, the size and the fields.
+    for size in [4 + 127, 4 + 128 + 3, size - 1] {
+        let mut buffer = vec![0; size];
+        let mut writer = PayloadWriter::new(&mut buffer, 1).unwrap();
+        assert_eq!(writer.push(&accounts[0]), too_large.clone(), "{size}");
+    }
 }
 
 #[test]

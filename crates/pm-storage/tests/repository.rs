@@ -219,6 +219,12 @@ fn newer_and_damaged_vaults_are_told_apart() {
         "UPDATE vault_meta SET kdf_iterations = -1",
         "UPDATE vault_meta SET kdf_salt = x'00'",
         "UPDATE vault_meta SET verifier = 'text'",
+        "UPDATE vault_meta SET verifier_iv = x'00'",
+        "UPDATE vault_meta SET verifier_tag = x'00'",
+        "UPDATE vault_meta SET key_epoch = 'text'",
+        "UPDATE vault_meta SET kdf_parallelism = 'text'",
+        "UPDATE vault_meta SET version = 'text'",
+        "ALTER TABLE vault_meta RENAME COLUMN kdf_salt TO other",
         "DELETE FROM vault_meta",
         "DROP TABLE vault_meta",
     ] {
@@ -420,4 +426,156 @@ fn compacting_shrinks_the_file_and_erases_removed_accounts() {
     assert!(size() < before / 2);
     drop(repository);
     assert_eq!(order(&mut fixture.open()), [kept]);
+}
+
+#[test]
+fn damage_to_any_part_of_an_account_is_reported() {
+    for damage in [
+        "uid = x'00'",
+        "revision = 'text'",
+        "description = x'00'",
+        "iv_description = x'00'",
+        "tag_description = x'00'",
+        "data = x'00'",
+        "data = 'text'",
+        "iv_data = x'00'",
+        "tag_data = x'00'",
+    ] {
+        let fixture = Fixture::new();
+        let id = add(&mut fixture.create(), 1);
+        fixture.tamper(&format!("UPDATE accounts SET {damage}"));
+        let error = fixture.open().read(|r| r.account(id)).unwrap_err();
+        assert!(
+            matches!(error, StorageError::Corrupted(_)),
+            "{damage}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn a_vault_without_its_tables_is_damaged() {
+    let fixture = Fixture::new();
+    let mut repository = fixture.create();
+    let id = add(&mut repository, 1);
+    drop(repository);
+    fixture.tamper("DROP TABLE accounts; DELETE FROM vault_meta;");
+
+    let mut repository = fixture.open();
+    let first = Revision::new(0);
+    let errors = [
+        repository.read(|r| r.count()).unwrap_err(),
+        repository.read(|r| r.index()).unwrap_err(),
+        repository.read(|r| r.sizes()).unwrap_err(),
+        repository.read(|r| r.account(id)).unwrap_err(),
+        repository.write(|w| w.add(&account(2))).unwrap_err(),
+        repository
+            .write(|w| w.edit(id, first, &account(1)))
+            .unwrap_err(),
+        write_error(&mut repository, |w| w.reseal(id, first, &account(1))),
+        write_error(&mut repository, |w| w.remove(id)),
+        write_error(&mut repository, |w| w.move_to(id, 0)),
+        write_error(&mut repository, |w| w.update_meta(&meta())),
+    ];
+    for error in errors {
+        assert!(matches!(error, StorageError::Corrupted(_)), "{error:?}");
+    }
+}
+
+#[test]
+fn a_malformed_database_is_damaged() {
+    let fixture = Fixture::new();
+    let id = add(&mut fixture.create(), 1);
+    // Everything but the first page, which holds the header and the schema.
+    let mut contents = fs::read(&fixture.path).unwrap();
+    contents[4096..].fill(0xff);
+    fs::write(&fixture.path, contents).unwrap();
+    let error = fixture.open().read(|r| r.account(id)).unwrap_err();
+    assert!(matches!(error, StorageError::Corrupted(_)), "{error:?}");
+}
+
+#[test]
+fn an_account_keeps_its_uid() {
+    let fixture = Fixture::new();
+    let mut repository = fixture.create();
+    let id = add(&mut repository, 1);
+    let first = Revision::new(0);
+    // Two accounts with one uid could have their contents swapped.
+    let error = repository.write(|w| w.add(&account(1))).unwrap_err();
+    assert!(matches!(error, StorageError::Database(_)), "{error:?}");
+    let error = write_error(&mut repository, |w| w.reseal(id, first, &account(2)));
+    assert!(matches!(error, StorageError::AccountNotFound));
+    assert_eq!(repository.read(|r| r.account(id)).unwrap().1, account(1));
+}
+
+#[test]
+fn an_exhausted_revision_does_not_wrap_around() {
+    let fixture = Fixture::new();
+    let id = add(&mut fixture.create(), 1);
+    fixture.tamper("UPDATE accounts SET revision = 9223372036854775807");
+    let error = write_error(&mut fixture.open(), |w| {
+        w.edit(id, Revision::new(i64::MAX), &account(1)).map(drop)
+    });
+    assert!(matches!(error, StorageError::Corrupted(_)));
+}
+
+#[test]
+fn compacting_gives_up_while_another_program_writes() {
+    let fixture = Fixture::new();
+    let mut first = fixture.create();
+    let second = fixture.open();
+    second.set_busy_timeout(Duration::ZERO).unwrap();
+    first
+        .write(|_| {
+            assert!(matches!(second.compact(), Err(StorageError::Busy)));
+            Ok::<_, StorageError>(())
+        })
+        .unwrap();
+    second.compact().unwrap();
+}
+
+#[test]
+fn unusable_paths_are_errors() {
+    let fixture = Fixture::new();
+    let missing = fixture.directory.path().join("missing").join("a.vault");
+    for path in [Path::new(""), Path::new("nul\0byte"), &missing] {
+        let error = Repository::create(path, &meta()).unwrap_err();
+        assert!(matches!(error, StorageError::Io(_)), "{path:?}: {error:?}");
+    }
+    let error = Repository::open(Path::new("nul\0byte")).unwrap_err();
+    assert!(matches!(error, StorageError::Io(_)));
+}
+
+#[test]
+fn damaged_places_and_revisions_stop_changes() {
+    let fixture = Fixture::new();
+    let id = add(&mut fixture.create(), 1);
+    fixture.tamper("UPDATE accounts SET position = 'text', revision = 'text'");
+    let mut repository = fixture.open();
+    for error in [
+        write_error(&mut repository, |w| w.move_to(id, 0)),
+        write_error(&mut repository, |w| w.remove(id)),
+        write_error(&mut repository, |w| {
+            w.edit(id, Revision::new(0), &account(1)).map(drop)
+        }),
+    ] {
+        assert!(matches!(error, StorageError::Corrupted(_)), "{error:?}");
+    }
+}
+
+#[test]
+fn a_change_the_database_refuses_is_reported() {
+    let fixture = Fixture::new();
+    let mut repository = fixture.create();
+    let id = add(&mut repository, 1);
+    add(&mut repository, 2);
+    drop(repository);
+    fixture.tamper("CREATE UNIQUE INDEX one_description ON accounts(description)");
+    let mut repository = fixture.open();
+    let mut same_description = account(1);
+    same_description.description = account(2).description;
+    let error = write_error(&mut repository, |w| {
+        w.reseal(id, Revision::new(0), &same_description)
+    });
+    assert!(matches!(error, StorageError::Database(_)), "{error:?}");
+    assert_eq!(repository.read(|r| r.account(id)).unwrap().1, account(1));
 }

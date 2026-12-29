@@ -22,16 +22,26 @@ fn a_password_change_locks_the_other_sessions() {
         .change_password(PASSWORD, "new", None)
         .unwrap();
 
-    let attempts: [Attempt<'_>; 5] = [
+    let file = fixture.directory.path().join("backup.pmexport");
+    let attempts: [Attempt<'_>; 12] = [
         &|v| v.edit(id, revision, &account("a", "2")).map(drop),
         &|v| v.add(&account("b", "2")).map(drop),
         &|v| v.get(id).map(drop),
         &|v| v.index().map(drop),
         &|v| v.compact(),
+        &|v| v.count().map(drop),
+        &|v| v.overwrite(id, &account("a", "2")).map(drop),
+        &|v| v.remove(id),
+        &|v| v.move_to(id, 0),
+        &|v| v.has_external_changes().map(drop),
+        &|v| v.change_password(PASSWORD, "newer", None),
+        &|v| v.export(&file),
     ];
     for attempt in attempts {
         assert!(matches!(attempt(&mut ours), Err(Error::Locked)));
     }
+
+    assert!(!file.exists());
 
     let locked = ours.lock();
     assert!(matches!(locked.unlock(PASSWORD), Err(Error::WrongPassword)));

@@ -10,6 +10,13 @@ build *args:
 test *args:
     cargo test --workspace --locked {{args}}
 
+# Measure how much of the code the tests run (needs cargo-llvm-cov)
+coverage *args:
+    cargo llvm-cov --workspace --locked {{args}}
+
+# Fail if the tests run less than 90% of the lines, functions or regions
+coverage-check: (coverage "--summary-only" "--fail-under-lines=90" "--fail-under-functions=90" "--fail-under-regions=90")
+
 # Format the code
 format:
     cargo fmt --all

@@ -98,3 +98,13 @@ impl Uid {
         &self.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_ids_are_shown_as_their_number() {
+        assert_eq!(AccountId::new(42).to_string(), "42");
+    }
+}

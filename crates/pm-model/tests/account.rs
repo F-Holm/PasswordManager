@@ -193,6 +193,9 @@ fn malformed_encodings_are_rejected() {
     let mut continued = description.clone();
     continued[127] = b'x';
     assert!(decode(&continued, &valid).is_err());
+    let mut not_utf8 = description.clone();
+    not_utf8[0] = 0xff;
+    assert!(decode(&not_utf8, &valid).is_err());
 }
 
 #[test]
@@ -201,6 +204,7 @@ fn unknown_field_kinds_are_kept() {
     let account = Account::builder("x").field(kind, "a", "b").build().unwrap();
     let (description, fields) = encode(&account);
     let decoded = decode(&description, &fields).unwrap();
+    assert_eq!(decoded.field_count(), 1);
     assert_eq!(decoded.fields().next().unwrap().kind, kind);
 }
 
@@ -218,4 +222,30 @@ fn debug_output_hides_the_contents() {
             assert!(!output.contains(secret), "{output}");
         }
     }
+}
+
+/// The data may end inside any part of a field.
+#[test]
+fn fields_cut_off_by_the_end_of_the_data_are_rejected() {
+    // Version, count, and what a field takes besides its value.
+    const HEADER: usize = 1 + 4;
+    const OVERHEAD: usize = 1 + 64 + 4;
+    let with_room_for_the_second = |room: usize| {
+        let value_size = 4096 - HEADER - OVERHEAD - room;
+        let mut encoded = vec![0; 4096];
+        encoded[..HEADER].copy_from_slice(&[1, 2, 0, 0, 0]);
+        encoded[HEADER + 65..HEADER + OVERHEAD]
+            .copy_from_slice(&u32::try_from(value_size).unwrap().to_le_bytes());
+        decode(&[0; 128], &encoded)
+    };
+    for room in 0..OVERHEAD {
+        assert!(
+            matches!(
+                with_room_for_the_second(room),
+                Err(DecodeError::Malformed(_))
+            ),
+            "{room} bytes"
+        );
+    }
+    assert_eq!(with_room_for_the_second(OVERHEAD).unwrap().field_count(), 2);
 }
