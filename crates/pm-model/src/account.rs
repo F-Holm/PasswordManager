@@ -173,7 +173,7 @@ impl Account {
     /// [`DecodeError::Malformed`] unless they are exactly what encoding some
     /// account produces.
     pub fn decode(description: &[u8], encoded_fields: SecretBytes) -> Result<Self, DecodeError> {
-        let description = decode_description(description)?;
+        let description = SecretString::new(parse_description(description)?)?;
         let slots = parse_fields(encoded_fields.as_slice())?;
         Ok(Self {
             description,
@@ -189,18 +189,19 @@ impl fmt::Debug for Account {
     }
 }
 
-/// Reads a description padded to [`MAX_DESCRIPTION_SIZE`].
+/// The text of a description padded to [`MAX_DESCRIPTION_SIZE`], without
+/// copying it.
 ///
 /// # Errors
 ///
 /// [`DecodeError::Malformed`] if it has another size, is not UTF-8 or
 /// continues after its padding starts.
-pub fn decode_description(padded: &[u8]) -> Result<SecretString, DecodeError> {
+pub fn parse_description(padded: &[u8]) -> Result<&str, DecodeError> {
     if padded.len() != MAX_DESCRIPTION_SIZE {
         return Err(DecodeError::Malformed("wrong description size"));
     }
-    SecretString::from_utf8(SecretBytes::copy_from(trim_padding(padded)?)?)
-        .ok_or(DecodeError::Malformed("text is not UTF-8"))
+    std::str::from_utf8(trim_padding(padded)?)
+        .map_err(|_| DecodeError::Malformed("text is not UTF-8"))
 }
 
 /// Whether encoded fields can have this size.
