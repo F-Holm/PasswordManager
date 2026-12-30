@@ -9,6 +9,8 @@ mod wipe;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use app::App;
@@ -43,16 +45,32 @@ fn main() -> ExitCode {
 
 fn run() -> io::Result<()> {
     let hardened = pm_core::harden_process();
+    let terminated = termination_flag()?;
     let mut app = App::new();
     if let Err(error) = hardened {
         app.show_error(format!("This program could not be hardened: {error}"));
     }
     let mut screen = Screen::open()?;
-    while !app.should_quit() {
+    while !app.should_quit() && !terminated.load(Ordering::Relaxed) {
         screen.draw(|frame| app.render(frame))?;
         if event::poll(TICK)? {
             app.handle(&event::read()?);
         }
     }
     Ok(())
+}
+
+/// Becomes true when the system asks the program to end, so that it can
+/// leave the terminal as it was.
+fn termination_flag() -> io::Result<Arc<AtomicBool>> {
+    let flag = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    for signal in [
+        signal_hook::consts::SIGTERM,
+        signal_hook::consts::SIGHUP,
+        signal_hook::consts::SIGINT,
+    ] {
+        signal_hook::flag::register(signal, Arc::clone(&flag))?;
+    }
+    Ok(flag)
 }
