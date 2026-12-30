@@ -4,6 +4,7 @@ mod app;
 mod args;
 mod form;
 mod input;
+mod last_vault;
 mod page;
 mod paths;
 mod terminal;
@@ -20,6 +21,7 @@ use std::time::Duration;
 
 use app::App;
 use args::Command;
+use last_vault::LastVault;
 use ratatui::crossterm::event;
 use terminal::Screen;
 
@@ -53,7 +55,7 @@ fn main() -> ExitCode {
 fn run(vault: Option<String>) -> io::Result<()> {
     let hardened = pm_core::harden_process();
     let terminated = termination_flag()?;
-    let mut app = App::new(vault);
+    let mut app = App::new(vault, LastVault::of_user());
     if let Err(error) = hardened {
         app.show_error(format!("This program could not be hardened: {error}"));
     }

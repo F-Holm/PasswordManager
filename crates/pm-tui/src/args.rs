@@ -8,7 +8,7 @@ Password manager for the terminal
 Usage: pm [VAULT]
 
 Arguments:
-  [VAULT]  Vault to open or create
+  [VAULT]  Vault to open or create; by default, the last one that was opened
 
 Options:
   -h, --help     Show this help

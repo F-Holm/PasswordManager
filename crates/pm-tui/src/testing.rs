@@ -11,6 +11,7 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tempfile::TempDir;
 
 use crate::app::App;
+use crate::last_vault::LastVault;
 
 pub(crate) const PASSWORD: &str = "correct horse";
 
@@ -32,7 +33,7 @@ impl User {
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let mut user = Self {
-            app: App::new(None),
+            app: App::new(None, LastVault::in_directory(directory.path())),
             directory,
         };
         user.restart();
@@ -40,7 +41,8 @@ impl User {
     }
 
     pub(crate) fn restart(&mut self) {
-        self.app = App::new(None);
+        let last = LastVault::in_directory(self.directory.path());
+        self.app = App::new(None, last);
         self.app.kdf_params = cheap();
     }
 

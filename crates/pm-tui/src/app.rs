@@ -14,6 +14,7 @@ use ratatui::widgets::Paragraph;
 use zeroize::Zeroizing;
 
 use crate::form::{Form, FormAction, FormKind};
+use crate::last_vault::LastVault;
 use crate::page::{self, Hint, Message, hint};
 use crate::paths;
 
@@ -26,6 +27,7 @@ pub(crate) struct App {
     /// The list of keys, when open, and how far it is scrolled.
     keys: Option<usize>,
     quit: bool,
+    last_vault: LastVault,
     pub(crate) kdf_params: KdfParams,
 }
 
@@ -47,9 +49,10 @@ enum Outcome {
 }
 
 impl App {
-    /// Starts at the vault given on the command line.
-    pub(crate) fn new(vault: Option<String>) -> Self {
-        let path = vault.unwrap_or_default();
+    /// Starts at the vault given on the command line, or else at the last
+    /// one that was opened.
+    pub(crate) fn new(vault: Option<String>, last_vault: LastVault) -> Self {
+        let path = vault.or_else(|| last_vault.load()).unwrap_or_default();
         Self {
             screen: Screen::Form(Form::unlock(&path)),
             vault: None,
@@ -57,6 +60,7 @@ impl App {
             message: None,
             keys: None,
             quit: false,
+            last_vault,
             kdf_params: KdfParams::default(),
         }
     }
@@ -238,6 +242,9 @@ impl App {
         {
             self.show_info("The vault was created");
         }
+        if let Err(error) = self.last_vault.save(vault.path()) {
+            self.show_error(format!("This vault will not be remembered: {error}"));
+        }
         self.vault = Some(vault);
         self.screen = Screen::Accounts;
     }
@@ -382,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn creates_a_vault_and_opens_it_again() {
+    fn creates_a_vault_and_offers_it_the_next_time() {
         let mut user = User::new();
         let path = user.vault_path();
         user.enter(path.to_str().unwrap());
@@ -397,7 +404,6 @@ mod tests {
         user.sees("test.vault");
 
         user.restart();
-        user.enter(path.to_str().unwrap());
         user.enter("wrong");
         user.wait();
         user.sees("Wrong password");
