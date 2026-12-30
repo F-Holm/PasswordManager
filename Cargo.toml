@@ -34,18 +34,25 @@ print_stdout = "warn"
 undocumented_unsafe_blocks = "warn"
 
 [workspace.dependencies]
+pm-core = { path = "crates/pm-core" }
 pm-crypto = { path = "crates/pm-crypto" }
 pm-model = { path = "crates/pm-model" }
 pm-storage = { path = "crates/pm-storage" }
 aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 argon2 = { version = "0.6.0", features = ["zeroize"] }
+directories = "6.0.0"
 getrandom = "0.4.4"
 libc = "0.2.192"
 libsodium-sys-stable = "1.25.0"
 proptest = "1.12.0"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache"] }
+signal-hook = "0.3.18"
 tempfile = "3.27.0"
 thiserror = "2.0.27"
+unicode-normalization = "0.1.26"
+unicode-width = "0.2.2"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading"] }
 zeroize = "1.9.2"
 

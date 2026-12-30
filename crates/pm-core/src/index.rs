@@ -4,6 +4,8 @@ use std::ops::Range;
 use pm_crypto::{EncryptionKey, SecretBytes};
 use pm_model::{AccountId, MAX_DESCRIPTION_SIZE, Revision, parse_description};
 use pm_storage::IndexRow;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::{Error, Result, sealing};
 
@@ -117,11 +119,12 @@ impl Index {
         })
     }
 
-    /// The accounts whose description contains `query`, ignoring the case of
-    /// ASCII letters. An empty query matches every account.
+    /// The accounts whose description contains `query`, ignoring case,
+    /// accents and other marks: `pinguino` finds `PINGÜINO` and the other way
+    /// around. An empty query matches every account.
     pub fn search(&self, query: &str) -> impl Iterator<Item = IndexEntry<'_>> {
         self.entries()
-            .filter(move |entry| contains_ignoring_case(entry.description, query))
+            .filter(move |entry| contains_folded(entry.description, query))
     }
 
     /// Accounts whose description is damaged or was tampered with. They can
@@ -141,12 +144,25 @@ impl fmt::Debug for Index {
     }
 }
 
-/// Compares in place: a lowercase copy would leave the text behind in
-/// ordinary memory.
-fn contains_ignoring_case(text: &str, query: &str) -> bool {
-    query.is_empty()
-        || text
-            .as_bytes()
-            .windows(query.len())
-            .any(|window| window.eq_ignore_ascii_case(query.as_bytes()))
+/// Compares in place: a folded copy would leave the text behind in ordinary
+/// memory.
+fn contains_folded(text: &str, query: &str) -> bool {
+    let mut rest = folded(text);
+    loop {
+        let mut candidate = rest.clone();
+        if folded(query).all(|expected| candidate.next() == Some(expected)) {
+            return true;
+        }
+        if rest.next().is_none() {
+            return false;
+        }
+    }
+}
+
+/// The letters of `text` in lowercase and without marks.
+fn folded(text: &str) -> impl Iterator<Item = char> + Clone {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .nfd()
+        .filter(|&c| !is_combining_mark(c))
 }
