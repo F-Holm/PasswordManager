@@ -36,11 +36,20 @@ impl Screen {
         Ok(())
     }
 
+    /// Clears the screen, so that the next frame is drawn whole.
+    ///
+    /// `Terminal::clear` would ask the terminal where the cursor is first,
+    /// and fail if it does not answer.
+    fn clear(&mut self) -> io::Result<()> {
+        let size = self.terminal.size()?;
+        self.terminal.resize(size.into())
+    }
+
     /// Clears the screen and gets rid of the copies of what it showed.
     pub(crate) fn wipe(&mut self) -> io::Result<()> {
         // The buffers of the old one are wiped as they are freed.
         self.terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
-        self.terminal.clear()?;
+        self.clear()?;
         wipe_output_buffer()
     }
 }
