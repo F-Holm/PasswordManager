@@ -17,6 +17,7 @@ const LIMIT: usize = 4096;
 pub(crate) enum FormKind {
     Unlock,
     Create,
+    ChangePassword,
 }
 
 pub(crate) struct Form {
@@ -68,6 +69,17 @@ impl Form {
             vec![
                 Field::path("Vault", path),
                 first,
+                Field::secret("Repeat it"),
+            ],
+        )
+    }
+
+    pub(crate) fn change_password() -> Self {
+        Self::new(
+            FormKind::ChangePassword,
+            vec![
+                Field::secret("Current"),
+                Field::secret("New"),
                 Field::secret("Repeat it"),
             ],
         )
@@ -126,6 +138,10 @@ impl Form {
             FormKind::Create => {
                 "There is no vault at that path. Repeat the password to create it. \
                  Nobody can recover a forgotten password."
+            }
+            FormKind::ChangePassword => {
+                "Copies made before keep the old password. Nobody can recover a \
+                 forgotten password."
             }
         }
     }

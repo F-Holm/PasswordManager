@@ -1,0 +1,56 @@
+//! What can be done with the vault as a whole.
+
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::Rect;
+
+use crate::accounts::draw_row;
+use crate::page;
+
+pub(crate) struct Menu {
+    selected: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Task {
+    ChangePassword,
+}
+
+/// What the user wants after a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuAction {
+    None,
+    Start(Task),
+    Back,
+}
+
+const TASKS: [(Task, &str); 1] = [(Task::ChangePassword, "Change the master password")];
+
+impl Menu {
+    pub(crate) fn new() -> Self {
+        Self { selected: 0 }
+    }
+
+    pub(crate) fn handle(&mut self, key: KeyEvent) -> MenuAction {
+        match key.code {
+            KeyCode::Esc => return MenuAction::Back,
+            KeyCode::Enter => {
+                let task = TASKS.get(self.selected);
+                return task.map_or(MenuAction::None, |(task, _)| MenuAction::Start(*task));
+            }
+            KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            KeyCode::Down => {
+                self.selected = (self.selected + 1).min(TASKS.len() - 1);
+            }
+            _ => {}
+        }
+        MenuAction::None
+    }
+
+    pub(crate) fn draw(&self, frame: &mut Frame<'_>, area: Rect) {
+        let first = page::first_visible(self.selected, area.height);
+        for (row, (at, (_, label))) in area.rows().zip(TASKS.iter().enumerate().skip(first)) {
+            draw_row(frame, row, label, at == self.selected);
+        }
+    }
+}

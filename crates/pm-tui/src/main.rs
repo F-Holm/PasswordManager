@@ -12,6 +12,7 @@ mod form;
 mod generator;
 mod input;
 mod last_vault;
+mod menu;
 mod mover;
 mod page;
 mod paths;
