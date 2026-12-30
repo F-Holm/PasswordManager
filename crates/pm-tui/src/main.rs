@@ -11,6 +11,7 @@ mod editor;
 mod form;
 mod input;
 mod last_vault;
+mod mover;
 mod page;
 mod paths;
 mod revealed;

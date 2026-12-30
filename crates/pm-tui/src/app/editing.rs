@@ -3,9 +3,11 @@
 use pm_core::{AccountId, Error};
 
 use super::{App, Screen};
+use crate::accounts::Accounts;
 use crate::dialog::{Consent, Dialog};
 use crate::editor::{Editor, EditorAction};
 use crate::input::Edit;
+use crate::mover::{Mover, MoverAction};
 
 impl App {
     pub(super) fn add_account(&mut self) {
@@ -78,6 +80,41 @@ impl App {
             Err(Error::Conflict) => self.dialog = Some(Dialog::new(Consent::Overwrite)),
             Err(Error::AccountNotFound) => self.dialog = Some(Dialog::new(Consent::SaveAsNew)),
             Err(error) => self.failed(&error),
+        }
+    }
+
+    pub(super) fn start_moving(&mut self) {
+        if let (Screen::Detail(detail), Some(accounts)) = (&self.screen, &self.accounts) {
+            let mover = Mover::new(detail.record().id, accounts.index());
+            self.screen = Screen::Mover(mover);
+        }
+    }
+
+    pub(super) fn handle_mover(&mut self, action: MoverAction) {
+        let Screen::Mover(mover) = &self.screen else {
+            return;
+        };
+        let id = mover.id();
+        let index = self.accounts.as_ref().map(Accounts::index);
+        let position = index.and_then(|index| mover.position(index));
+        match action {
+            MoverAction::None => {}
+            MoverAction::Cancel => {
+                self.screen = Screen::Accounts;
+                self.open_account(id);
+            }
+            MoverAction::Place => {
+                let (Some(vault), Some(position)) = (&mut self.vault, position) else {
+                    return;
+                };
+                let result = vault.move_to(id, position);
+                self.screen = Screen::Accounts;
+                self.reload();
+                match result {
+                    Ok(()) => self.show_info("Moved"),
+                    Err(error) => self.failed(&error),
+                }
+            }
         }
     }
 
@@ -295,6 +332,20 @@ mod tests {
         user.press(KeyCode::Char('y'));
         user.sees("Saved");
         assert_eq!(order(&user), ["b", "c", "a!"]);
+    }
+
+    #[test]
+    fn moves_an_account() {
+        let mut user = user();
+        user.press(KeyCode::Enter);
+        user.press(KeyCode::Char('m'));
+        user.press(KeyCode::Down);
+        user.press(KeyCode::Down);
+        user.press(KeyCode::Down);
+        assert_eq!(order(&user), ["a", "b", "c"]);
+        user.press(KeyCode::Enter);
+        assert_eq!(order(&user), ["b", "c", "a"]);
+        user.sees("Moved");
     }
 
     #[test]

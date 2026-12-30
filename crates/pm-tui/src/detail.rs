@@ -34,6 +34,7 @@ pub(crate) enum DetailAction {
     Back,
     Copy,
     Edit,
+    Move,
     Delete,
 }
 
@@ -65,6 +66,7 @@ impl Detail {
             KeyCode::Esc => return DetailAction::Back,
             KeyCode::Char('c' | 'C') => return DetailAction::Copy,
             KeyCode::Char('e' | 'E') => return DetailAction::Edit,
+            KeyCode::Char('m' | 'M') => return DetailAction::Move,
             KeyCode::Char('d' | 'D') => return DetailAction::Delete,
             KeyCode::Up => self.select(self.selected.saturating_sub(1)),
             KeyCode::Down => self.select(self.selected + 1),

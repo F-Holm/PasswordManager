@@ -24,6 +24,7 @@ use crate::editor::Editor;
 use crate::form::{Form, FormAction, FormKind};
 use crate::input::Edit;
 use crate::last_vault::LastVault;
+use crate::mover::Mover;
 use crate::page::{self, Hint, Message, hint};
 use crate::paths;
 use crate::revealed::Revealed;
@@ -72,6 +73,7 @@ enum Screen {
     Accounts,
     Detail(Detail),
     Editor(Editor),
+    Mover(Mover),
 }
 
 /// A slow operation that runs on another thread.
@@ -258,11 +260,18 @@ impl App {
                 DetailAction::Back => self.screen = Screen::Accounts,
                 DetailAction::Copy => self.copy(now),
                 DetailAction::Edit => self.edit_account(),
+                DetailAction::Move => self.start_moving(),
                 DetailAction::Delete => self.ask_to_delete(),
             },
             Screen::Editor(editor) => {
                 let action = editor.handle(key);
                 self.handle_editor(action);
+            }
+            Screen::Mover(mover) => {
+                if let Some(accounts) = &self.accounts {
+                    let action = mover.handle(key, accounts.index());
+                    self.handle_mover(action);
+                }
             }
         }
     }
@@ -288,7 +297,7 @@ impl App {
                 let action = editor.paste(pasted);
                 self.handle_editor(action);
             }
-            Screen::Detail(_) => {}
+            Screen::Detail(_) | Screen::Mover(_) => {}
         }
     }
 
@@ -592,6 +601,11 @@ impl App {
         match &mut self.screen {
             Screen::Detail(detail) => return detail.draw(frame, body),
             Screen::Editor(editor) => return editor.draw(frame, body),
+            Screen::Mover(mover) => {
+                if let Some(accounts) = &self.accounts {
+                    mover.draw(frame, body, accounts.index());
+                }
+            }
             Screen::Form(form) => form.draw(frame, body),
             Screen::Accounts => {
                 if let Some(accounts) = &mut self.accounts {
@@ -607,6 +621,7 @@ impl App {
             Screen::Detail(detail) => detail.record().account.description().to_owned(),
             Screen::Editor(editor) if editor.target().is_some() => "Edit account".into(),
             Screen::Editor(_) => "New account".into(),
+            Screen::Mover(_) => "Move account".into(),
             Screen::Form(form) => match form.kind {
                 FormKind::Unlock => "Password manager".into(),
                 FormKind::Create => "Create a vault".into(),
@@ -627,6 +642,7 @@ impl App {
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
             hint("PgUp/PgDn", "Scroll"),
+            hint("M", "Move"),
             hint("D", "Delete"),
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
@@ -637,13 +653,22 @@ impl App {
             hint("E", "Edit"),
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
+            hint("M", "Move"),
             hint("D", "Delete"),
+            hint("Ctrl+L", "Lock"),
+            hint("Ctrl+Q", "Quit"),
+        ];
+        const MOVER: &[Hint] = &[
+            hint("Enter", "Place here"),
+            hint("Esc", "Cancel"),
+            hint("↑↓", "Move"),
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
         ];
         match &self.screen {
             Screen::Editor(editor) if editor.is_revealed() => EDITOR_REVEALED,
             Screen::Editor(_) => EDITOR,
+            Screen::Mover(_) => MOVER,
             Screen::Detail(detail) if detail.is_revealed() => REVEALED,
             Screen::Detail(_) => HIDDEN,
             Screen::Form(form) => match form.kind {
