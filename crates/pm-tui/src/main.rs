@@ -4,11 +4,13 @@ mod accounts;
 mod app;
 mod args;
 mod clock;
+mod detail;
 mod form;
 mod input;
 mod last_vault;
 mod page;
 mod paths;
+mod revealed;
 mod terminal;
 #[cfg(test)]
 mod testing;

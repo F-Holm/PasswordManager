@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pm_core::{Error, KdfParams, LockedVault, SecretString, Vault};
+use pm_core::{AccountId, Error, KdfParams, LockedVault, SecretString, Vault};
 use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::style::Stylize;
@@ -15,11 +15,13 @@ use zeroize::Zeroizing;
 
 use crate::accounts::Accounts;
 use crate::clock::Moment;
+use crate::detail::{Detail, DetailAction};
 use crate::form::{Form, FormAction, FormKind};
 use crate::input::Edit;
 use crate::last_vault::LastVault;
 use crate::page::{self, Hint, Message, hint};
 use crate::paths;
+use crate::revealed::Revealed;
 
 /// How long an open vault can go without a key.
 const LOCK_AFTER: Duration = Duration::from_mins(5);
@@ -27,7 +29,6 @@ const LOCK_AFTER: Duration = Duration::from_mins(5);
 const WARN_BEFORE: Duration = Duration::from_secs(30);
 /// How often to look for changes made by other programs.
 const REFRESH_EVERY: Duration = Duration::from_secs(2);
-
 pub(crate) struct App {
     screen: Screen,
     /// Taken by the operation in progress, if it needs it.
@@ -56,6 +57,7 @@ pub(crate) struct App {
 enum Screen {
     Form(Form),
     Accounts,
+    Detail(Detail),
 }
 
 /// A slow operation that runs on another thread.
@@ -115,6 +117,9 @@ impl App {
     pub(crate) fn tick(&mut self, now: Moment) {
         self.finish_operation();
         self.watch_inactivity(now);
+        if let Screen::Detail(detail) = &mut self.screen {
+            detail.tick(now);
+        }
         if now.since(self.last_refresh) >= REFRESH_EVERY {
             self.last_refresh = now;
             self.refresh();
@@ -145,13 +150,13 @@ impl App {
             return;
         }
         match event {
-            Event::Key(key) => self.handle_key(key),
+            Event::Key(key) => self.handle_key(key, now),
             Event::Paste(pasted) => self.handle_paste(&Zeroizing::new(pasted)),
             _ => {}
         }
     }
 
-    fn handle_key(&mut self, key: KeyEvent) {
+    fn handle_key(&mut self, key: KeyEvent, now: Moment) {
         if let Some('q' | 'c') = control(key) {
             self.quit = true;
             return;
@@ -174,11 +179,11 @@ impl App {
                 KeyCode::Down => *scroll = scroll.saturating_add(1),
                 _ => {}
             },
-            _ => self.handle_screen_key(key),
+            _ => self.handle_screen_key(key, now),
         }
     }
 
-    fn handle_screen_key(&mut self, key: KeyEvent) {
+    fn handle_screen_key(&mut self, key: KeyEvent, now: Moment) {
         match &mut self.screen {
             Screen::Form(form) => {
                 let action = form.handle(key);
@@ -186,10 +191,20 @@ impl App {
             }
             Screen::Accounts => {
                 if let Some(accounts) = &mut self.accounts {
-                    let edit = accounts.handle(key);
-                    self.typed(edit);
+                    if key.code == KeyCode::Enter {
+                        if let Some(id) = accounts.selected() {
+                            self.open_account(id);
+                        }
+                    } else {
+                        let edit = accounts.handle(key);
+                        self.typed(edit);
+                    }
                 }
             }
+            Screen::Detail(detail) => match detail.handle(key, now) {
+                DetailAction::None => {}
+                DetailAction::Back => self.screen = Screen::Accounts,
+            },
         }
     }
 
@@ -209,6 +224,17 @@ impl App {
                     self.typed(edit);
                 }
             }
+            Screen::Detail(_) => {}
+        }
+    }
+
+    fn open_account(&mut self, id: AccountId) {
+        let Some(vault) = &mut self.vault else {
+            return;
+        };
+        match vault.get(id) {
+            Ok(record) => self.screen = Screen::Detail(Detail::new(record)),
+            Err(error) => self.failed(&error),
         }
     }
 
@@ -385,7 +411,28 @@ impl App {
                 Some(accounts) => accounts.update(index),
                 None => self.accounts = Some(Accounts::new(index)),
             },
-            Err(error) => self.failed(&error),
+            Err(error) => return self.failed(&error),
+        }
+        self.reload_open_account();
+    }
+
+    /// Keeps the account on the screen up to date.
+    fn reload_open_account(&mut self) {
+        let (Screen::Detail(detail), Some(accounts)) = (&self.screen, &self.accounts) else {
+            return;
+        };
+        let (id, revision) = (detail.record().id, detail.record().revision);
+        let current = accounts.index().entries().find(|entry| entry.id == id);
+        match current.map(|entry| entry.revision) {
+            Some(current) if current == revision => {}
+            Some(_) => {
+                self.open_account(id);
+                self.show_info("Another program changed this account");
+            }
+            None => {
+                self.screen = Screen::Accounts;
+                self.show_error("Another program removed the account");
+            }
         }
     }
 
@@ -422,7 +469,9 @@ impl App {
         }
     }
 
-    pub(crate) fn render(&mut self, frame: &mut Frame<'_>) {
+    /// Draws the screen, except for the secret it returns. That has to be
+    /// written over the frame.
+    pub(crate) fn render(&mut self, frame: &mut Frame<'_>) -> Option<Revealed> {
         let warning = self.locking_in.map(|left| {
             let seconds = left.as_secs().max(1);
             Message::Error(format!("Locking in {seconds} s. Press any key to stay."))
@@ -430,18 +479,17 @@ impl App {
         let message = warning.as_ref().or(self.message.as_ref());
         if let Some(busy) = &self.busy {
             draw_busy(frame, busy, warning.as_ref(), self.lock_when_done.is_some());
-            return;
+            return None;
         }
         let hints = self.hints();
         if let Some(scroll) = &mut self.keys {
             draw_keys(frame, hints, scroll, message);
-            return;
+            return None;
         }
         let title = self.title();
-        let Some(body) = page::draw(frame, &title, message, hints) else {
-            return;
-        };
-        match &self.screen {
+        let body = page::draw(frame, &title, message, hints)?;
+        match &mut self.screen {
+            Screen::Detail(detail) => return detail.draw(frame, body),
             Screen::Form(form) => form.draw(frame, body),
             Screen::Accounts => {
                 if let Some(accounts) = &mut self.accounts {
@@ -449,10 +497,12 @@ impl App {
                 }
             }
         }
+        None
     }
 
     fn title(&self) -> String {
         match &self.screen {
+            Screen::Detail(detail) => detail.record().account.description().to_owned(),
             Screen::Form(form) => match form.kind {
                 FormKind::Unlock => "Password manager".into(),
                 FormKind::Create => "Create a vault".into(),
@@ -466,7 +516,24 @@ impl App {
     }
 
     fn hints(&self) -> &'static [Hint] {
+        const REVEALED: &[Hint] = &[
+            hint("Enter", "Hide"),
+            hint("Esc", "Back"),
+            hint("↑↓", "Choose"),
+            hint("PgUp/PgDn", "Scroll"),
+            hint("Ctrl+L", "Lock"),
+            hint("Ctrl+Q", "Quit"),
+        ];
+        const HIDDEN: &[Hint] = &[
+            hint("Enter", "Show"),
+            hint("Esc", "Back"),
+            hint("↑↓", "Choose"),
+            hint("Ctrl+L", "Lock"),
+            hint("Ctrl+Q", "Quit"),
+        ];
         match &self.screen {
+            Screen::Detail(detail) if detail.is_revealed() => REVEALED,
+            Screen::Detail(_) => HIDDEN,
             Screen::Form(form) => match form.kind {
                 FormKind::Unlock => {
                     const {
@@ -491,8 +558,9 @@ impl App {
             Screen::Accounts => {
                 const {
                     &[
-                        hint("↑↓", "Choose"),
+                        hint("Enter", "Open"),
                         hint("Esc", "Clear search"),
+                        hint("↑↓", "Choose"),
                         hint("Ctrl+L", "Lock"),
                         hint("Ctrl+Q", "Quit"),
                     ]

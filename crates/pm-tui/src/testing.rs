@@ -122,10 +122,28 @@ impl User {
         panic!("the operation never ended");
     }
 
-    pub(crate) fn screen_at(&mut self, (width, height): (u16, u16)) -> String {
+    fn render(&mut self, (width, height): (u16, u16)) -> (String, Option<String>) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|frame| self.app.render(frame)).unwrap();
-        terminal.backend().to_string()
+        let mut revealed = None;
+        terminal
+            .draw(|frame| revealed = self.app.render(frame))
+            .unwrap();
+        let revealed = revealed.map(|it| String::from_utf8(it.bytes().to_vec()).unwrap());
+        (terminal.backend().to_string(), revealed)
+    }
+
+    /// What the terminal library shows.
+    pub(crate) fn screen_at(&mut self, size: (u16, u16)) -> String {
+        self.render(size).0
+    }
+
+    /// The secret written over it.
+    pub(crate) fn revealed_at(&mut self, size: (u16, u16)) -> Option<String> {
+        self.render(size).1
+    }
+
+    pub(crate) fn revealed(&mut self) -> Option<String> {
+        self.revealed_at((80, 24))
     }
 
     pub(crate) fn screen(&mut self) -> String {

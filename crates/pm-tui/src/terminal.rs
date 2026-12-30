@@ -9,12 +9,17 @@ use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use ratatui::crossterm::{cursor, execute};
+use ratatui::layout::Rect;
 use ratatui::prelude::CrosstermBackend;
 use ratatui::{Frame, Terminal};
+
+use crate::revealed::Revealed;
 
 /// The terminal while the program uses it. Dropping it restores it.
 pub(crate) struct Screen {
     terminal: Terminal<CrosstermBackend<Stdout>>,
+    /// Where a secret is showing that the terminal library knows nothing of.
+    revealed: Option<Rect>,
 }
 
 impl Screen {
@@ -26,13 +31,33 @@ impl Screen {
         let terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
         enable_raw_mode()?;
         // From here on, dropping it undoes whatever was done.
-        let screen = Self { terminal };
+        let screen = Self {
+            terminal,
+            revealed: None,
+        };
         execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste)?;
         Ok(screen)
     }
 
-    pub(crate) fn draw(&mut self, render: impl FnOnce(&mut Frame<'_>)) -> io::Result<()> {
-        self.terminal.draw(render)?;
+    /// Draws a frame, and then the secret that `render` returns over it.
+    pub(crate) fn draw(
+        &mut self,
+        mut render: impl FnMut(&mut Frame<'_>) -> Option<Revealed>,
+    ) -> io::Result<()> {
+        let mut revealed = None;
+        self.terminal.draw(|frame| revealed = render(frame))?;
+        let area = revealed.as_ref().map(Revealed::area);
+        if self.revealed.is_some() && self.revealed != area {
+            // The library takes the old place for blank, so it would leave
+            // the secret there.
+            self.clear()?;
+            self.terminal.draw(|frame| revealed = render(frame))?;
+        }
+        self.revealed = area;
+        if let Some(revealed) = revealed {
+            revealed.write(&mut stdout().lock())?;
+            wipe_output_buffer()?;
+        }
         Ok(())
     }
 
@@ -50,6 +75,7 @@ impl Screen {
         // The buffers of the old one are wiped as they are freed.
         self.terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
         self.clear()?;
+        self.revealed = None;
         wipe_output_buffer()
     }
 }
