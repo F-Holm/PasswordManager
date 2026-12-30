@@ -34,6 +34,7 @@ pub(crate) enum DetailAction {
     Back,
     Copy,
     Edit,
+    Delete,
 }
 
 impl Detail {
@@ -64,6 +65,7 @@ impl Detail {
             KeyCode::Esc => return DetailAction::Back,
             KeyCode::Char('c' | 'C') => return DetailAction::Copy,
             KeyCode::Char('e' | 'E') => return DetailAction::Edit,
+            KeyCode::Char('d' | 'D') => return DetailAction::Delete,
             KeyCode::Up => self.select(self.selected.saturating_sub(1)),
             KeyCode::Down => self.select(self.selected + 1),
             KeyCode::Enter if self.revealed.is_some() => self.revealed = None,
@@ -81,6 +83,10 @@ impl Detail {
 
     fn select(&mut self, field: usize) {
         self.selected = field.min(self.record.account.field_count().saturating_sub(1));
+        self.revealed = None;
+    }
+
+    pub(crate) fn hide(&mut self) {
         self.revealed = None;
     }
 

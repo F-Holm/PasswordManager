@@ -258,6 +258,7 @@ impl App {
                 DetailAction::Back => self.screen = Screen::Accounts,
                 DetailAction::Copy => self.copy(now),
                 DetailAction::Edit => self.edit_account(),
+                DetailAction::Delete => self.ask_to_delete(),
             },
             Screen::Editor(editor) => {
                 let action = editor.handle(key);
@@ -626,6 +627,7 @@ impl App {
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
             hint("PgUp/PgDn", "Scroll"),
+            hint("D", "Delete"),
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
         ];
@@ -635,6 +637,7 @@ impl App {
             hint("E", "Edit"),
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
+            hint("D", "Delete"),
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
         ];

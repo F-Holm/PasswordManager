@@ -1,6 +1,6 @@
 //! Adding, changing, moving and deleting accounts.
 
-use pm_core::Error;
+use pm_core::{AccountId, Error};
 
 use super::{App, Screen};
 use crate::dialog::{Consent, Dialog};
@@ -81,6 +81,29 @@ impl App {
         }
     }
 
+    pub(super) fn ask_to_delete(&mut self) {
+        if let Screen::Detail(detail) = &mut self.screen {
+            detail.hide();
+            let record = detail.record();
+            let mut dialog = Dialog::new(Consent::Delete(record.id));
+            dialog.text = format!("{}\n{}", record.account.description(), dialog.text);
+            self.dialog = Some(dialog);
+        }
+    }
+
+    fn delete(&mut self, id: AccountId) {
+        let Some(vault) = &mut self.vault else {
+            return;
+        };
+        let removed = vault.remove(id);
+        self.screen = Screen::Accounts;
+        self.reload();
+        match removed {
+            Ok(()) => self.show_info("Deleted"),
+            Err(error) => self.failed(&error),
+        }
+    }
+
     /// Does what the user agreed to.
     pub(super) fn agreed(&mut self, consent: Consent) {
         match consent {
@@ -92,6 +115,7 @@ impl App {
                 }
                 self.save(false);
             }
+            Consent::Delete(id) => self.delete(id),
             Consent::Lock => self.lock("The vault is locked"),
             Consent::Quit => self.quit = true,
         }
@@ -271,5 +295,20 @@ mod tests {
         user.press(KeyCode::Char('y'));
         user.sees("Saved");
         assert_eq!(order(&user), ["b", "c", "a!"]);
+    }
+
+    #[test]
+    fn deletes_only_after_agreeing() {
+        let mut user = user();
+        user.press(KeyCode::Enter);
+        user.press(KeyCode::Char('d'));
+        assert!(user.screen().contains("│ a  "));
+        user.press(KeyCode::Enter);
+        user.press(KeyCode::Esc);
+        assert_eq!(order(&user).len(), 3);
+        user.press(KeyCode::Char('d'));
+        user.press(KeyCode::Char('y'));
+        user.sees("Deleted");
+        assert_eq!(order(&user), ["b", "c"]);
     }
 }

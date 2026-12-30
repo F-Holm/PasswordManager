@@ -1,5 +1,7 @@
 //! Questions that need an answer before going on.
 
+use pm_core::AccountId;
+
 use crate::page::{Hint, hint};
 
 /// What happens if the user agrees.
@@ -11,6 +13,7 @@ pub(crate) enum Consent {
     Overwrite,
     /// Save an account again after another program removed it.
     SaveAsNew,
+    Delete(AccountId),
     Lock,
     Quit,
 }
@@ -38,6 +41,7 @@ impl Dialog {
                 "Save as a new account",
                 "Another program removed this account while you were editing it.",
             ),
+            Consent::Delete(_) => ("Delete the account", "This cannot be undone."),
         };
         Self {
             title,
@@ -55,6 +59,7 @@ impl Dialog {
             Consent::Quit => const { &[hint("Y", "Quit anyway"), NO] },
             Consent::Overwrite => const { &[hint("Y", "Overwrite"), NO] },
             Consent::SaveAsNew => const { &[hint("Y", "Save as new"), NO] },
+            Consent::Delete(_) => const { &[hint("Y", "Delete"), NO] },
         }
     }
 }
