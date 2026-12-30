@@ -55,6 +55,7 @@ pub(crate) enum EditorAction {
     None,
     Save,
     Cancel,
+    Generate,
     /// The text does not fit.
     Reject,
     /// The key is about a field, and none has the focus.
@@ -152,9 +153,10 @@ impl Editor {
             (Some('s'), _) => return EditorAction::Save,
             (_, KeyCode::Esc) => return EditorAction::Cancel,
             (Some('n'), _) => self.add_field(),
-            (Some('r' | 't' | 'd'), _) if self.field().is_none() => {
+            (Some('g' | 'r' | 't' | 'd'), _) if self.field().is_none() => {
                 return EditorAction::ChooseField;
             }
+            (Some('g'), _) => return EditorAction::Generate,
             (Some('r'), _) => self.toggle_revealed(),
             (Some('t'), _) => self.change_kind(),
             (Some('d'), _) => self.remove_field(),
@@ -171,6 +173,17 @@ impl Editor {
             self.edit(|input| input.paste_lines(pasted))
         } else {
             self.edit(|input| input.paste(pasted))
+        }
+    }
+
+    /// Replaces the value of the current field, as with a generated one.
+    pub(crate) fn set_value(&mut self, value: &str) {
+        if let Some(index) = self.field()
+            && let Some(field) = self.fields.get_mut(index)
+        {
+            field.value = Input::with_text(MAX_FIELD_VALUE_SIZE, value);
+            self.changed = true;
+            self.set_focus(Focus::Value(index));
         }
     }
 

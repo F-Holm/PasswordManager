@@ -22,6 +22,7 @@ use crate::detail::{Detail, DetailAction, HIDE_AFTER};
 use crate::dialog::{Consent, Dialog};
 use crate::editor::Editor;
 use crate::form::{Form, FormAction, FormKind};
+use crate::generator::Generator;
 use crate::input::Edit;
 use crate::last_vault::LastVault;
 use crate::mover::Mover;
@@ -48,6 +49,8 @@ pub(crate) struct App {
     busy: Option<Busy>,
     /// A question over the screen.
     dialog: Option<Dialog>,
+    /// Open over the editor that will get the password.
+    generator: Option<Generator>,
     message: Option<Message>,
     /// The list of keys, when open, and how far it is scrolled.
     keys: Option<usize>,
@@ -105,6 +108,7 @@ impl App {
             last_refresh: now,
             busy: None,
             dialog: None,
+            generator: None,
             message: None,
             keys: None,
             quit: false,
@@ -236,6 +240,10 @@ impl App {
     }
 
     fn handle_screen_key(&mut self, key: KeyEvent, now: Moment) {
+        if let Some(generator) = &mut self.generator {
+            let action = generator.handle(key);
+            return self.handle_generator(action);
+        }
         match &mut self.screen {
             Screen::Form(form) => {
                 let action = form.handle(key);
@@ -277,7 +285,7 @@ impl App {
     }
 
     fn handle_paste(&mut self, pasted: &str) {
-        let covered = self.keys.is_some() || self.dialog.is_some();
+        let covered = self.keys.is_some() || self.dialog.is_some() || self.generator.is_some();
         if self.busy.is_some() || covered {
             return;
         }
@@ -467,6 +475,7 @@ impl App {
         self.vault = None;
         self.accounts = None;
         self.dialog = None;
+        self.generator = None;
         self.keys = None;
         self.message = message;
         self.locking_in = None;
@@ -596,6 +605,10 @@ impl App {
             page::draw_text(frame, body, &dialog.text);
             return None;
         }
+        if let Some(generator) = &self.generator {
+            let body = page::draw(frame, "Generate a password", message, hints)?;
+            return generator.draw(frame, body);
+        }
         let title = self.title();
         let body = page::draw(frame, &title, message, hints)?;
         match &mut self.screen {
@@ -658,6 +671,14 @@ impl App {
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
         ];
+        const GENERATOR: &[Hint] = &[
+            hint("Enter", "Use it"),
+            hint("Esc", "Back"),
+            hint("Ctrl+G", "Another"),
+            hint("↑↓", "Choose"),
+            hint("←→", "Change length"),
+            hint("Space", "Turn on or off"),
+        ];
         const MOVER: &[Hint] = &[
             hint("Enter", "Place here"),
             hint("Esc", "Cancel"),
@@ -665,6 +686,9 @@ impl App {
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
         ];
+        if self.generator.is_some() {
+            return GENERATOR;
+        }
         match &self.screen {
             Screen::Editor(editor) if editor.is_revealed() => EDITOR_REVEALED,
             Screen::Editor(_) => EDITOR,
@@ -711,12 +735,13 @@ impl App {
 const EDITOR: &[Hint] = &editor_hints("Show");
 const EDITOR_REVEALED: &[Hint] = &editor_hints("Hide");
 
-const fn editor_hints(reveal: &'static str) -> [Hint; 9] {
+const fn editor_hints(reveal: &'static str) -> [Hint; 10] {
     [
         hint("Ctrl+S", "Save"),
         hint("Esc", "Cancel"),
         hint("Tab", "Next"),
         hint("Ctrl+R", reveal),
+        hint("Ctrl+G", "Generate"),
         hint("Ctrl+N", "Add field"),
         hint("Ctrl+D", "Remove field"),
         hint("Ctrl+T", "Change type"),

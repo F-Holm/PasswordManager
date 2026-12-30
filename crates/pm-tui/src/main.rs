@@ -9,6 +9,7 @@ mod detail;
 mod dialog;
 mod editor;
 mod form;
+mod generator;
 mod input;
 mod last_vault;
 mod mover;

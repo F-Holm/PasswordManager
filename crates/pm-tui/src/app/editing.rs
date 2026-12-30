@@ -6,6 +6,7 @@ use super::{App, Screen};
 use crate::accounts::Accounts;
 use crate::dialog::{Consent, Dialog};
 use crate::editor::{Editor, EditorAction};
+use crate::generator::{Generator, GeneratorAction};
 use crate::input::Edit;
 use crate::mover::{Mover, MoverAction};
 
@@ -37,6 +38,10 @@ impl App {
                 self.show_error("Type a description to find the account by");
             }
             EditorAction::Save => self.save(false),
+            EditorAction::Generate => {
+                editor.hide();
+                self.generator = Some(Generator::new());
+            }
         }
     }
 
@@ -80,6 +85,24 @@ impl App {
             Err(Error::Conflict) => self.dialog = Some(Dialog::new(Consent::Overwrite)),
             Err(Error::AccountNotFound) => self.dialog = Some(Dialog::new(Consent::SaveAsNew)),
             Err(error) => self.failed(&error),
+        }
+    }
+
+    pub(super) fn handle_generator(&mut self, action: GeneratorAction) {
+        match action {
+            GeneratorAction::None => {}
+            GeneratorAction::Cancel => self.generator = None,
+            GeneratorAction::Use => {
+                let Some(generator) = self.generator.take() else {
+                    return;
+                };
+                if let (Some(password), Screen::Editor(editor)) =
+                    (generator.password(), &mut self.screen)
+                {
+                    editor.set_value(password.expose());
+                    self.show_info("Password replaced. Save to keep it");
+                }
+            }
         }
     }
 
@@ -361,5 +384,51 @@ mod tests {
         user.press(KeyCode::Char('y'));
         user.sees("Deleted");
         assert_eq!(order(&user), ["b", "c"]);
+    }
+
+    #[test]
+    fn generates_a_password_with_the_chosen_settings() {
+        let mut user = editing();
+        for _ in 0..4 {
+            user.press(KeyCode::Tab);
+        }
+        user.control('g');
+        user.sees("< 20 >");
+        for size in SIZES {
+            assert!(user.revealed_at(size).is_some());
+        }
+        user.press(KeyCode::Right);
+        for _ in 0..3 {
+            user.press(KeyCode::Down);
+        }
+        // Without lowercase letters nor symbols.
+        user.press(KeyCode::Char(' '));
+        user.press(KeyCode::Down);
+        for _ in 0..40 {
+            user.press(KeyCode::Backspace);
+        }
+        user.press(KeyCode::Enter);
+        user.sees("Save to keep it");
+        user.control('s');
+        let password = fields(&user, "a").pop().unwrap();
+        let password = password.strip_prefix("Password=").unwrap();
+        assert_eq!(password.len(), 21);
+        let allowed = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
+        assert!(password.chars().all(allowed), "{password}");
+    }
+
+    #[test]
+    fn impossible_settings_change_nothing() {
+        let mut user = editing();
+        user.press(KeyCode::Tab);
+        user.control('g');
+        for _ in 0..4 {
+            user.press(KeyCode::Down);
+        }
+        user.type_text("ñ");
+        user.sees("No password fits");
+        user.press(KeyCode::Enter);
+        user.control('s');
+        assert_eq!(fields(&user, "a"), ["Username=someone", "Password=hunter2"]);
     }
 }
