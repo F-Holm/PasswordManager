@@ -13,8 +13,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use zeroize::Zeroizing;
 
+use crate::accounts::Accounts;
 use crate::clock::Moment;
 use crate::form::{Form, FormAction, FormKind};
+use crate::input::Edit;
 use crate::last_vault::LastVault;
 use crate::page::{self, Hint, Message, hint};
 use crate::paths;
@@ -23,11 +25,16 @@ use crate::paths;
 const LOCK_AFTER: Duration = Duration::from_mins(5);
 /// How long before locking to warn about it.
 const WARN_BEFORE: Duration = Duration::from_secs(30);
+/// How often to look for changes made by other programs.
+const REFRESH_EVERY: Duration = Duration::from_secs(2);
 
 pub(crate) struct App {
     screen: Screen,
     /// Taken by the operation in progress, if it needs it.
     vault: Option<Vault>,
+    /// The accounts of the open vault.
+    accounts: Option<Accounts>,
+    last_refresh: Moment,
     busy: Option<Busy>,
     message: Option<Message>,
     /// The list of keys, when open, and how far it is scrolled.
@@ -71,6 +78,8 @@ impl App {
         Self {
             screen: Screen::Form(Form::unlock(&path)),
             vault: None,
+            accounts: None,
+            last_refresh: now,
             busy: None,
             message: None,
             keys: None,
@@ -106,6 +115,10 @@ impl App {
     pub(crate) fn tick(&mut self, now: Moment) {
         self.finish_operation();
         self.watch_inactivity(now);
+        if now.since(self.last_refresh) >= REFRESH_EVERY {
+            self.last_refresh = now;
+            self.refresh();
+        }
     }
 
     /// Whether something was locked since the last time, so the terminal has
@@ -171,7 +184,12 @@ impl App {
                 let action = form.handle(key);
                 self.handle_form(action);
             }
-            Screen::Accounts => {}
+            Screen::Accounts => {
+                if let Some(accounts) = &mut self.accounts {
+                    let edit = accounts.handle(key);
+                    self.typed(edit);
+                }
+            }
         }
     }
 
@@ -185,14 +203,25 @@ impl App {
                 let action = form.paste(pasted);
                 self.handle_form(action);
             }
-            Screen::Accounts => {}
+            Screen::Accounts => {
+                if let Some(accounts) = &mut self.accounts {
+                    let edit = accounts.paste(pasted);
+                    self.typed(edit);
+                }
+            }
+        }
+    }
+
+    fn typed(&mut self, edit: Edit) {
+        if edit == Edit::Rejected {
+            self.show_error("That text does not fit here");
         }
     }
 
     fn handle_form(&mut self, action: FormAction) {
         match action {
             FormAction::None => {}
-            FormAction::Reject => self.show_error("That text does not fit here"),
+            FormAction::Reject => self.typed(Edit::Rejected),
             FormAction::Cancel => self.cancel_form(),
             FormAction::Submit => self.submit_form(),
         }
@@ -306,6 +335,7 @@ impl App {
         };
         self.screen = Screen::Form(Form::unlock(path));
         self.vault = None;
+        self.accounts = None;
         self.keys = None;
         self.message = message;
         self.locking_in = None;
@@ -333,6 +363,41 @@ impl App {
         }
     }
 
+    /// Loads the list again if another program changed the vault.
+    fn refresh(&mut self) {
+        let Some(vault) = &mut self.vault else {
+            return;
+        };
+        match vault.has_external_changes() {
+            Ok(false) => {}
+            Ok(true) => self.reload(),
+            Err(error) => self.failed(&error),
+        }
+    }
+
+    /// Loads the list of accounts.
+    fn reload(&mut self) {
+        let Some(vault) = &mut self.vault else {
+            return;
+        };
+        match vault.index() {
+            Ok(index) => match &mut self.accounts {
+                Some(accounts) => accounts.update(index),
+                None => self.accounts = Some(Accounts::new(index)),
+            },
+            Err(error) => self.failed(&error),
+        }
+    }
+
+    /// Reports that an operation on the open vault failed.
+    fn failed(&mut self, error: &Error) {
+        if matches!(error, Error::Locked) {
+            self.lock("The master password was changed. Unlock the vault again");
+        } else {
+            self.show_error(sentence(error));
+        }
+    }
+
     fn opened(&mut self, vault: Vault) {
         if let Screen::Form(Form {
             kind: FormKind::Create,
@@ -347,6 +412,14 @@ impl App {
         self.vault_path = vault.path().to_string_lossy().into_owned();
         self.vault = Some(vault);
         self.screen = Screen::Accounts;
+        self.reload();
+        let damaged = self
+            .accounts
+            .as_ref()
+            .map_or(0, |accounts| accounts.index().damaged().len());
+        if damaged > 0 {
+            self.show_error(format!("{damaged} damaged and cannot be read"));
+        }
     }
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>) {
@@ -370,7 +443,11 @@ impl App {
         };
         match &self.screen {
             Screen::Form(form) => form.draw(frame, body),
-            Screen::Accounts => page::draw_text(frame, body, "The vault is open."),
+            Screen::Accounts => {
+                if let Some(accounts) = &mut self.accounts {
+                    accounts.draw(frame, body);
+                }
+            }
         }
     }
 
@@ -380,10 +457,11 @@ impl App {
                 FormKind::Unlock => "Password manager".into(),
                 FormKind::Create => "Create a vault".into(),
             },
-            Screen::Accounts => self
-                .vault
-                .as_ref()
-                .map_or_else(String::new, |vault| name(vault.path())),
+            Screen::Accounts => {
+                let summary = self.accounts.as_ref().map(Accounts::summary);
+                let vault = name(Path::new(&self.vault_path));
+                format!("{vault} - {}", summary.unwrap_or_default())
+            }
         }
     }
 
@@ -410,7 +488,16 @@ impl App {
                     }
                 }
             },
-            Screen::Accounts => const { &[hint("Ctrl+L", "Lock"), hint("Ctrl+Q", "Quit")] },
+            Screen::Accounts => {
+                const {
+                    &[
+                        hint("↑↓", "Choose"),
+                        hint("Esc", "Clear search"),
+                        hint("Ctrl+L", "Lock"),
+                        hint("Ctrl+Q", "Quit"),
+                    ]
+                }
+            }
         }
     }
 }
@@ -491,6 +578,12 @@ fn draw_keys(frame: &mut Frame<'_>, hints: &[Hint], scroll: &mut usize, message:
 mod tests {
     use super::*;
     use crate::testing::{PASSWORD, SIZES, User};
+
+    impl App {
+        pub(crate) fn accounts(&self) -> &Accounts {
+            self.accounts.as_ref().unwrap()
+        }
+    }
 
     #[test]
     fn only_the_control_key_makes_a_command() {
