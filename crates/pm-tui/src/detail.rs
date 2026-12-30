@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use pm_core::AccountRecord;
+use pm_core::{AccountRecord, Field};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::Rect;
@@ -32,6 +32,7 @@ pub(crate) struct Detail {
 pub(crate) enum DetailAction {
     None,
     Back,
+    Copy,
 }
 
 impl Detail {
@@ -49,6 +50,10 @@ impl Detail {
         &self.record
     }
 
+    pub(crate) fn field(&self) -> Option<Field<'_>> {
+        self.record.account.fields().nth(self.selected)
+    }
+
     pub(crate) fn is_revealed(&self) -> bool {
         self.revealed.is_some()
     }
@@ -56,12 +61,13 @@ impl Detail {
     pub(crate) fn handle(&mut self, key: KeyEvent, now: Moment) -> DetailAction {
         match key.code {
             KeyCode::Esc => return DetailAction::Back,
+            KeyCode::Char('c' | 'C') => return DetailAction::Copy,
             KeyCode::Up => self.select(self.selected.saturating_sub(1)),
             KeyCode::Down => self.select(self.selected + 1),
             KeyCode::Enter if self.revealed.is_some() => self.revealed = None,
             KeyCode::Enter => {
                 self.scroll = 0;
-                self.revealed = (self.record.account.field_count() > 0).then_some(now);
+                self.revealed = self.field().map(|_| now);
             }
             KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(self.rows),
             // Drawing brings it back if it goes too far.
@@ -237,6 +243,41 @@ mod tests {
                 user.press(KeyCode::PageUp);
             }
         }
+    }
+
+    #[test]
+    fn copies_are_cleared_after_a_while() {
+        let mut user = user();
+        user.press(KeyCode::Down);
+        user.press(KeyCode::Char('c'));
+        assert_eq!(user.clipboard(), "hunter2");
+        user.idle(Duration::from_secs(29));
+        assert_eq!(user.clipboard(), "hunter2");
+        user.idle(Duration::from_secs(1));
+        assert_eq!(user.clipboard(), "");
+    }
+
+    #[test]
+    fn copies_are_cleared_when_locking_and_quitting() {
+        let mut user = user();
+        user.press(KeyCode::Char('c'));
+        user.control('l');
+        assert_eq!(user.clipboard(), "");
+
+        let mut user = self::user();
+        user.press(KeyCode::Char('c'));
+        assert_eq!(user.clipboard(), "someone");
+        user.restart();
+        assert_eq!(user.clipboard(), "");
+    }
+
+    #[test]
+    fn what_the_user_copied_elsewhere_is_left_alone() {
+        let mut user = user();
+        user.press(KeyCode::Char('c'));
+        user.set_clipboard("a recipe");
+        user.control('l');
+        assert_eq!(user.clipboard(), "a recipe");
     }
 
     #[test]

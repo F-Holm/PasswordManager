@@ -39,6 +39,7 @@ pm-crypto = { path = "crates/pm-crypto" }
 pm-model = { path = "crates/pm-model" }
 pm-storage = { path = "crates/pm-storage" }
 aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 directories = "6.0.0"
 getrandom = "0.4.4"

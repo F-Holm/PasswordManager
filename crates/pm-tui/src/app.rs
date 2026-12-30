@@ -14,6 +14,7 @@ use ratatui::widgets::Paragraph;
 use zeroize::Zeroizing;
 
 use crate::accounts::Accounts;
+use crate::clipboard::Clipboard;
 use crate::clock::Moment;
 use crate::detail::{Detail, DetailAction};
 use crate::form::{Form, FormAction, FormKind};
@@ -29,6 +30,9 @@ const LOCK_AFTER: Duration = Duration::from_mins(5);
 const WARN_BEFORE: Duration = Duration::from_secs(30);
 /// How often to look for changes made by other programs.
 const REFRESH_EVERY: Duration = Duration::from_secs(2);
+/// How long a copied value stays in the clipboard.
+const CLEAR_CLIPBOARD_AFTER: Duration = Duration::from_secs(30);
+
 pub(crate) struct App {
     screen: Screen,
     /// Taken by the operation in progress, if it needs it.
@@ -51,6 +55,9 @@ pub(crate) struct App {
     /// Whether the terminal may still hold copies of what it showed.
     wipe_requested: bool,
     last_vault: LastVault,
+    clipboard: Box<dyn Clipboard>,
+    /// What was copied and when, until it is cleared.
+    copied: Option<(SecretString, Moment)>,
     pub(crate) kdf_params: KdfParams,
 }
 
@@ -75,7 +82,12 @@ enum Outcome {
 impl App {
     /// Starts at the vault given on the command line, or else at the last
     /// one that was opened.
-    pub(crate) fn new(vault: Option<String>, last_vault: LastVault, now: Moment) -> Self {
+    pub(crate) fn new(
+        vault: Option<String>,
+        last_vault: LastVault,
+        clipboard: Box<dyn Clipboard>,
+        now: Moment,
+    ) -> Self {
         let path = vault.or_else(|| last_vault.load()).unwrap_or_default();
         Self {
             screen: Screen::Form(Form::unlock(&path)),
@@ -92,6 +104,8 @@ impl App {
             lock_when_done: None,
             wipe_requested: false,
             last_vault,
+            clipboard,
+            copied: None,
             kdf_params: KdfParams::default(),
         }
     }
@@ -119,6 +133,11 @@ impl App {
         self.watch_inactivity(now);
         if let Screen::Detail(detail) = &mut self.screen {
             detail.tick(now);
+        }
+        if let Some((_, copied)) = &self.copied
+            && now.since(*copied) >= CLEAR_CLIPBOARD_AFTER
+        {
+            self.clear_clipboard();
         }
         if now.since(self.last_refresh) >= REFRESH_EVERY {
             self.last_refresh = now;
@@ -204,6 +223,7 @@ impl App {
             Screen::Detail(detail) => match detail.handle(key, now) {
                 DetailAction::None => {}
                 DetailAction::Back => self.screen = Screen::Accounts,
+                DetailAction::Copy => self.copy(now),
             },
         }
     }
@@ -235,6 +255,36 @@ impl App {
         match vault.get(id) {
             Ok(record) => self.screen = Screen::Detail(Detail::new(record)),
             Err(error) => self.failed(&error),
+        }
+    }
+
+    /// Copies the selected value, for a while.
+    fn copy(&mut self, now: Moment) {
+        let Screen::Detail(detail) = &self.screen else {
+            return;
+        };
+        let Some(field) = detail.field().filter(|field| !field.value.is_empty()) else {
+            return self.show_error("There is nothing to copy");
+        };
+        let copied = SecretString::new(field.value)
+            .map_err(|error| error.to_string())
+            .and_then(|value| self.clipboard.copy(value.expose()).map(|()| value));
+        match copied {
+            Ok(value) => {
+                self.copied = Some((value, now));
+                let seconds = CLEAR_CLIPBOARD_AFTER.as_secs();
+                self.show_info(format!("Copied. It will be cleared in {seconds} s"));
+            }
+            Err(error) => self.show_error(format!("It could not be copied: {error}")),
+        }
+    }
+
+    /// Clears the clipboard, unless something else was copied since.
+    fn clear_clipboard(&mut self) {
+        if let Some((value, _)) = &self.copied
+            && self.clipboard.clear(value.expose())
+        {
+            self.copied = None;
         }
     }
 
@@ -346,6 +396,7 @@ impl App {
     /// Wipes everything that came out of the vault, or does so as soon as
     /// the operation in progress ends.
     fn lock(&mut self, reason: &'static str) {
+        self.clear_clipboard();
         if self.busy.is_some() {
             self.lock_when_done = Some(reason);
         } else {
@@ -518,6 +569,7 @@ impl App {
     fn hints(&self) -> &'static [Hint] {
         const REVEALED: &[Hint] = &[
             hint("Enter", "Hide"),
+            hint("C", "Copy"),
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
             hint("PgUp/PgDn", "Scroll"),
@@ -526,6 +578,7 @@ impl App {
         ];
         const HIDDEN: &[Hint] = &[
             hint("Enter", "Show"),
+            hint("C", "Copy"),
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
             hint("Ctrl+L", "Lock"),
@@ -601,6 +654,13 @@ fn draw_busy(frame: &mut Frame<'_>, busy: &Busy, warning: Option<&Message>, lock
         let spinner = FRAMES.iter().zip(0..).find(|(_, index)| *index == step);
         let spinner = spinner.map_or(' ', |(spinner, _)| *spinner);
         page::draw_text(frame, body, &format!("{spinner} {}…{then}", busy.label));
+    }
+}
+
+impl Drop for App {
+    /// However the program ends, the clipboard does not outlive it.
+    fn drop(&mut self) {
+        self.clear_clipboard();
     }
 }
 

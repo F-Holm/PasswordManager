@@ -11,6 +11,7 @@ name = "pm"
 path = "src/main.rs"
 
 [dependencies]
+arboard.workspace = true
 directories.workspace = true
 pm-core.workspace = true
 ratatui.workspace = true
