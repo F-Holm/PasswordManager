@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pm_core::{Error, KdfParams, LockedVault, SecretString, Vault};
 use ratatui::Frame;
@@ -13,10 +13,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use zeroize::Zeroizing;
 
+use crate::clock::Moment;
 use crate::form::{Form, FormAction, FormKind};
 use crate::last_vault::LastVault;
 use crate::page::{self, Hint, Message, hint};
 use crate::paths;
+
+/// How long an open vault can go without a key.
+const LOCK_AFTER: Duration = Duration::from_mins(5);
+/// How long before locking to warn about it.
+const WARN_BEFORE: Duration = Duration::from_secs(30);
 
 pub(crate) struct App {
     screen: Screen,
@@ -27,6 +33,15 @@ pub(crate) struct App {
     /// The list of keys, when open, and how far it is scrolled.
     keys: Option<usize>,
     quit: bool,
+    /// Path of the vault that is or was open.
+    vault_path: String,
+    last_activity: Moment,
+    /// Time left when the vault is about to lock by itself.
+    locking_in: Option<Duration>,
+    /// Set when the vault has to be locked once an operation ends.
+    lock_when_done: Option<&'static str>,
+    /// Whether the terminal may still hold copies of what it showed.
+    wipe_requested: bool,
     last_vault: LastVault,
     pub(crate) kdf_params: KdfParams,
 }
@@ -51,7 +66,7 @@ enum Outcome {
 impl App {
     /// Starts at the vault given on the command line, or else at the last
     /// one that was opened.
-    pub(crate) fn new(vault: Option<String>, last_vault: LastVault) -> Self {
+    pub(crate) fn new(vault: Option<String>, last_vault: LastVault, now: Moment) -> Self {
         let path = vault.or_else(|| last_vault.load()).unwrap_or_default();
         Self {
             screen: Screen::Form(Form::unlock(&path)),
@@ -60,6 +75,11 @@ impl App {
             message: None,
             keys: None,
             quit: false,
+            vault_path: path,
+            last_activity: now,
+            locking_in: None,
+            lock_when_done: None,
+            wipe_requested: false,
             last_vault,
             kdf_params: KdfParams::default(),
         }
@@ -83,14 +103,36 @@ impl App {
     }
 
     /// Does whatever does not depend on a key. Call it often.
-    pub(crate) fn tick(&mut self) {
+    pub(crate) fn tick(&mut self, now: Moment) {
         self.finish_operation();
+        self.watch_inactivity(now);
     }
 
-    pub(crate) fn handle(&mut self, event: Event) {
+    /// Whether something was locked since the last time, so the terminal has
+    /// to be wiped before drawing on it.
+    pub(crate) fn take_wipe_request(&mut self) -> bool {
+        std::mem::take(&mut self.wipe_requested)
+    }
+
+    pub(crate) fn handle(&mut self, event: Event, now: Moment) {
+        let is_input = match &event {
+            Event::Key(key) => key.kind != KeyEventKind::Release,
+            Event::Paste(_) => true,
+            _ => false,
+        };
+        if !is_input {
+            return;
+        }
+        // The computer may have slept until this very key.
+        let locked = self.watch_inactivity(now);
+        self.last_activity = now;
+        // A key pressed to stay should not do anything else.
+        let stays = self.locking_in.take().is_some();
+        if locked || stays {
+            return;
+        }
         match event {
-            // Some terminals also report when a key is released.
-            Event::Key(key) if key.kind != KeyEventKind::Release => self.handle_key(key),
+            Event::Key(key) => self.handle_key(key),
             Event::Paste(pasted) => self.handle_paste(&Zeroizing::new(pasted)),
             _ => {}
         }
@@ -99,6 +141,12 @@ impl App {
     fn handle_key(&mut self, key: KeyEvent) {
         if let Some('q' | 'c') = control(key) {
             self.quit = true;
+            return;
+        }
+        if let Some('l') = control(key)
+            && self.vault_in_use()
+        {
+            self.lock("The vault is locked");
             return;
         }
         if self.busy.is_some() {
@@ -217,6 +265,53 @@ impl App {
         }
     }
 
+    /// Whether a vault is open or an operation is using it.
+    fn vault_in_use(&self) -> bool {
+        self.vault.is_some() || self.busy.is_some()
+    }
+
+    /// Locks after too long without a key, and says whether it did.
+    fn watch_inactivity(&mut self, now: Moment) -> bool {
+        let idle = now.since(self.last_activity);
+        let left = LOCK_AFTER.saturating_sub(idle);
+        if left.is_zero() {
+            self.last_activity = now;
+            if self.vault_in_use() {
+                self.lock("Locked after 5 minutes without use");
+            } else {
+                // Whatever was typed of the password is wiped too.
+                self.forget(None);
+            }
+            return true;
+        }
+        self.locking_in = (left <= WARN_BEFORE && self.vault_in_use()).then_some(left);
+        false
+    }
+
+    /// Wipes everything that came out of the vault, or does so as soon as
+    /// the operation in progress ends.
+    fn lock(&mut self, reason: &'static str) {
+        if self.busy.is_some() {
+            self.lock_when_done = Some(reason);
+        } else {
+            self.forget(Some(Message::Info(reason.into())));
+        }
+    }
+
+    /// Goes back to asking for the password, without keeping any secret.
+    fn forget(&mut self, message: Option<Message>) {
+        let path = match &self.screen {
+            Screen::Form(form) if self.vault.is_none() => form.text(0),
+            _ => &self.vault_path,
+        };
+        self.screen = Screen::Form(Form::unlock(path));
+        self.vault = None;
+        self.keys = None;
+        self.message = message;
+        self.locking_in = None;
+        self.wipe_requested = true;
+    }
+
     fn finish_operation(&mut self) {
         let Some(busy) = &self.busy else {
             return;
@@ -227,6 +322,10 @@ impl App {
             Ok(outcome) => Some(outcome),
         };
         self.busy = None;
+        if let Some(reason) = self.lock_when_done.take() {
+            // Dropping the outcome closes the vault it may hold.
+            return self.lock(reason);
+        }
         match outcome {
             None => self.show_error("Internal error; the operation did not finish"),
             Some(Outcome::Opened(Ok(vault))) => self.opened(vault),
@@ -245,22 +344,28 @@ impl App {
         if let Err(error) = self.last_vault.save(vault.path()) {
             self.show_error(format!("This vault will not be remembered: {error}"));
         }
+        self.vault_path = vault.path().to_string_lossy().into_owned();
         self.vault = Some(vault);
         self.screen = Screen::Accounts;
     }
 
     pub(crate) fn render(&mut self, frame: &mut Frame<'_>) {
+        let warning = self.locking_in.map(|left| {
+            let seconds = left.as_secs().max(1);
+            Message::Error(format!("Locking in {seconds} s. Press any key to stay."))
+        });
+        let message = warning.as_ref().or(self.message.as_ref());
         if let Some(busy) = &self.busy {
-            draw_busy(frame, busy);
+            draw_busy(frame, busy, warning.as_ref(), self.lock_when_done.is_some());
             return;
         }
         let hints = self.hints();
         if let Some(scroll) = &mut self.keys {
-            draw_keys(frame, hints, scroll);
+            draw_keys(frame, hints, scroll, message);
             return;
         }
         let title = self.title();
-        let Some(body) = page::draw(frame, &title, self.message.as_ref(), hints) else {
+        let Some(body) = page::draw(frame, &title, message, hints) else {
             return;
         };
         match &self.screen {
@@ -305,7 +410,7 @@ impl App {
                     }
                 }
             },
-            Screen::Accounts => const { &[hint("Ctrl+Q", "Quit")] },
+            Screen::Accounts => const { &[hint("Ctrl+L", "Lock"), hint("Ctrl+Q", "Quit")] },
         }
     }
 }
@@ -325,14 +430,22 @@ fn sentence(error: &Error) -> String {
     })
 }
 
-fn draw_busy(frame: &mut Frame<'_>, busy: &Busy) {
+fn draw_busy(frame: &mut Frame<'_>, busy: &Busy, warning: Option<&Message>, locking: bool) {
     const FRAMES: [char; 4] = ['|', '/', '-', '\\'];
-    const HINTS: &[Hint] = &[hint("Ctrl+Q", "Quit when done")];
-    if let Some(body) = page::draw(frame, "Please wait", None, HINTS) {
+    const HINTS: &[Hint] = &[
+        hint("Ctrl+L", "Lock when done"),
+        hint("Ctrl+Q", "Quit when done"),
+    ];
+    if let Some(body) = page::draw(frame, "Please wait", warning, HINTS) {
+        let then = if locking {
+            "\nIt will lock when done."
+        } else {
+            ""
+        };
         let step = busy.started.elapsed().as_millis() / 150 % 4;
         let spinner = FRAMES.iter().zip(0..).find(|(_, index)| *index == step);
         let spinner = spinner.map_or(' ', |(spinner, _)| *spinner);
-        page::draw_text(frame, body, &format!("{spinner} {}…", busy.label));
+        page::draw_text(frame, body, &format!("{spinner} {}…{then}", busy.label));
     }
 }
 
@@ -351,9 +464,9 @@ pub(crate) fn control(key: KeyEvent) -> Option<char> {
 }
 
 /// Every key of the screen underneath, for terminals too small to list them.
-fn draw_keys(frame: &mut Frame<'_>, hints: &[Hint], scroll: &mut usize) {
+fn draw_keys(frame: &mut Frame<'_>, hints: &[Hint], scroll: &mut usize, message: Option<&Message>) {
     const HINTS: &[Hint] = &[hint("↑↓", "Scroll"), hint("Esc", "Back")];
-    let Some(body) = page::draw(frame, "Keys", None, HINTS) else {
+    let Some(body) = page::draw(frame, "Keys", message, HINTS) else {
         return;
     };
     *scroll = (*scroll).min(hints.len().saturating_sub(usize::from(body.height)));
@@ -459,5 +572,84 @@ mod tests {
         user.wait();
         assert!(user.app.should_quit());
         user.sees("Internal error");
+    }
+
+    #[test]
+    fn locking_forgets_everything_but_the_path() {
+        let mut user = User::unlocked(|_| {});
+        user.control('l');
+        assert!(user.app.vault.is_none());
+        assert!(user.app.take_wipe_request());
+        user.sees("The vault is locked");
+        user.enter(PASSWORD);
+        user.wait();
+        assert!(user.app.vault.is_some());
+    }
+
+    #[test]
+    fn locks_after_five_minutes_without_keys() {
+        let mut user = User::unlocked(|_| {});
+        user.idle(Duration::from_secs(269));
+        assert!(user.app.locking_in.is_none());
+        user.idle(Duration::from_secs(10));
+        for size in SIZES {
+            assert!(user.screen_at(size).contains("Locking in 21 s"));
+        }
+        user.idle(Duration::from_secs(21));
+        assert!(user.app.vault.is_none());
+        user.sees("Locked after 5 minutes");
+    }
+
+    #[test]
+    fn a_key_during_the_warning_only_keeps_it_open() {
+        let mut user = User::unlocked(|_| {});
+        user.idle(Duration::from_secs(280));
+        user.control('q');
+        assert!(!user.app.should_quit());
+        user.idle(Duration::from_secs(200));
+        assert!(user.app.vault.is_some());
+        assert!(user.app.locking_in.is_none());
+    }
+
+    #[test]
+    fn sleeping_counts_as_inactivity() {
+        let mut user = User::unlocked(|_| {});
+        user.now.wall += Duration::from_hours(1);
+        // The key that wakes it up arrives before anything else.
+        user.control('k');
+        assert!(user.app.vault.is_none());
+        assert!(user.app.keys.is_none());
+    }
+
+    #[test]
+    fn setting_the_clock_back_does_not_postpone_locking() {
+        let mut user = User::unlocked(|_| {});
+        user.now.wall -= Duration::from_hours(1);
+        user.idle(LOCK_AFTER);
+        assert!(user.app.vault.is_none());
+    }
+
+    #[test]
+    fn a_password_left_half_typed_is_forgotten() {
+        let mut user = User::new();
+        user.enter("a.vault");
+        user.type_text(PASSWORD);
+        user.idle(LOCK_AFTER);
+        let screen = user.screen();
+        assert!(
+            !screen.contains('•') && screen.contains("a.vault"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn an_operation_ends_before_the_vault_locks() {
+        let mut user = User::unlocked(|_| {});
+        user.control('l');
+        user.enter(PASSWORD);
+        user.control('l');
+        user.wait();
+        assert!(user.app.vault.is_none());
+        user.sees("The vault is locked");
     }
 }

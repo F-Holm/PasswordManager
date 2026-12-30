@@ -35,6 +35,28 @@ impl Screen {
         self.terminal.draw(render)?;
         Ok(())
     }
+
+    /// Clears the screen and gets rid of the copies of what it showed.
+    pub(crate) fn wipe(&mut self) -> io::Result<()> {
+        // The buffers of the old one are wiped as they are freed.
+        self.terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+        self.terminal.clear()?;
+        wipe_output_buffer()
+    }
+}
+
+/// Overwrites the last text sent to the terminal, which stays in the buffer
+/// of the standard output after flushing it.
+fn wipe_output_buffer() -> io::Result<()> {
+    /// Does nothing to the terminal.
+    const HARMLESS: &[u8] = b"\x1b[m";
+    /// Fills the 1024 bytes of the buffer without overflowing it, which
+    /// would write around it.
+    const TIMES: usize = 1024 / HARMLESS.len();
+    let mut output = stdout().lock();
+    output.flush()?;
+    output.write_all(&HARMLESS.repeat(TIMES))?;
+    output.flush()
 }
 
 impl Drop for Screen {
