@@ -1242,6 +1242,7 @@ dependencies = [
  "directories",
  "pm-core",
  "ratatui",
+ "rusqlite",
  "signal-hook",
  "tempfile",
  "unicode-width",

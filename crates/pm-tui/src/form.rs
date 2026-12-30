@@ -17,6 +17,9 @@ const LIMIT: usize = 4096;
 pub(crate) enum FormKind {
     Unlock,
     Create,
+    ChangePassword,
+    Export,
+    Import,
 }
 
 pub(crate) struct Form {
@@ -73,6 +76,28 @@ impl Form {
         )
     }
 
+    pub(crate) fn change_password() -> Self {
+        Self::new(
+            FormKind::ChangePassword,
+            vec![
+                Field::secret("Current"),
+                Field::secret("New"),
+                Field::secret("Repeat it"),
+            ],
+        )
+    }
+
+    pub(crate) fn export(path: &str) -> Self {
+        Self::new(FormKind::Export, vec![Field::path("File", path)])
+    }
+
+    pub(crate) fn import() -> Self {
+        Self::new(
+            FormKind::Import,
+            vec![Field::path("File", ""), Field::secret("Password")],
+        )
+    }
+
     /// The text of a field, by its place in the form.
     pub(crate) fn text(&self, field: usize) -> &str {
         self.fields
@@ -126,6 +151,18 @@ impl Form {
             FormKind::Create => {
                 "There is no vault at that path. Repeat the password to create it. \
                  Nobody can recover a forgotten password."
+            }
+            FormKind::ChangePassword => {
+                "Copies made before keep the old password. Nobody can recover a \
+                 forgotten password."
+            }
+            FormKind::Export => {
+                "The copy is encrypted, and opens with the master password the \
+                 vault has now."
+            }
+            FormKind::Import => {
+                "Adds the accounts of an export. Its password is the one that \
+                 vault had when it was exported."
             }
         }
     }

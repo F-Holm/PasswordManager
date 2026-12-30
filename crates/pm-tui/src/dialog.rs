@@ -14,6 +14,7 @@ pub(crate) enum Consent {
     /// Save an account again after another program removed it.
     SaveAsNew,
     Delete(AccountId),
+    RemoveDamaged,
     Lock,
     Quit,
 }
@@ -41,6 +42,10 @@ impl Dialog {
                 "Save as a new account",
                 "Another program removed this account while you were editing it.",
             ),
+            Consent::RemoveDamaged => (
+                "Remove damaged accounts",
+                "They cannot be read, and removing them cannot be undone.",
+            ),
             Consent::Delete(_) => ("Delete the account", "This cannot be undone."),
         };
         Self {
@@ -59,6 +64,7 @@ impl Dialog {
             Consent::Quit => const { &[hint("Y", "Quit anyway"), NO] },
             Consent::Overwrite => const { &[hint("Y", "Overwrite"), NO] },
             Consent::SaveAsNew => const { &[hint("Y", "Save as new"), NO] },
+            Consent::RemoveDamaged => const { &[hint("Y", "Remove"), NO] },
             Consent::Delete(_) => const { &[hint("Y", "Delete"), NO] },
         }
     }

@@ -1,6 +1,7 @@
 //! What the program is showing and how it reacts to keys.
 
 mod editing;
+mod upkeep;
 
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -25,6 +26,7 @@ use crate::form::{Form, FormAction, FormKind};
 use crate::generator::Generator;
 use crate::input::Edit;
 use crate::last_vault::LastVault;
+use crate::menu::Menu;
 use crate::mover::Mover;
 use crate::page::{self, Hint, Message, hint};
 use crate::paths;
@@ -77,6 +79,7 @@ enum Screen {
     Detail(Detail),
     Editor(Editor),
     Mover(Mover),
+    Menu(Menu),
 }
 
 /// A slow operation that runs on another thread.
@@ -89,6 +92,8 @@ struct Busy {
 /// How a slow operation ended.
 enum Outcome {
     Opened(Result<Vault, Error>),
+    /// The vault it used, and what to tell the user.
+    Used(Vault, Result<String, Error>),
 }
 
 impl App {
@@ -253,6 +258,8 @@ impl App {
                 if let Some(accounts) = &mut self.accounts {
                     if control(key) == Some('n') {
                         self.add_account();
+                    } else if control(key) == Some('o') {
+                        self.open_menu();
                     } else if key.code == KeyCode::Enter {
                         if let Some(id) = accounts.selected() {
                             self.open_account(id);
@@ -274,6 +281,10 @@ impl App {
             Screen::Editor(editor) => {
                 let action = editor.handle(key);
                 self.handle_editor(action);
+            }
+            Screen::Menu(menu) => {
+                let action = menu.handle(key);
+                self.handle_menu(action);
             }
             Screen::Mover(mover) => {
                 if let Some(accounts) = &self.accounts {
@@ -305,7 +316,7 @@ impl App {
                 let action = editor.paste(pasted);
                 self.handle_editor(action);
             }
-            Screen::Detail(_) | Screen::Mover(_) => {}
+            Screen::Detail(_) | Screen::Mover(_) | Screen::Menu(_) => {}
         }
     }
 
@@ -371,6 +382,7 @@ impl App {
         match form.kind {
             FormKind::Unlock => {}
             FormKind::Create => self.screen = Screen::Form(Form::unlock(form.text(0))),
+            FormKind::ChangePassword | FormKind::Export | FormKind::Import => self.open_menu(),
         }
     }
 
@@ -378,6 +390,9 @@ impl App {
         let Screen::Form(form) = &mut self.screen else {
             return;
         };
+        if !matches!(form.kind, FormKind::Unlock | FormKind::Create) {
+            return self.submit_task();
+        }
         let Ok(path) = paths::resolve(form.text(0)) else {
             return self.show_error("Type the path of the vault");
         };
@@ -403,7 +418,7 @@ impl App {
                 form.ask_last_again();
                 self.show_error("The passwords are different");
             }
-            FormKind::Create => {
+            _ => {
                 let kdf_params = self.kdf_params;
                 self.start("Creating the vault", move || {
                     Outcome::Opened(Vault::create(path, password.expose(), kdf_params))
@@ -468,7 +483,9 @@ impl App {
     /// Goes back to asking for the password, without keeping any secret.
     fn forget(&mut self, message: Option<Message>) {
         let path = match &self.screen {
-            Screen::Form(form) if self.vault.is_none() => form.text(0),
+            Screen::Form(form) if matches!(form.kind, FormKind::Unlock | FormKind::Create) => {
+                form.text(0)
+            }
             _ => &self.vault_path,
         };
         self.screen = Screen::Form(Form::unlock(path));
@@ -493,11 +510,20 @@ impl App {
         };
         self.busy = None;
         if let Some(reason) = self.lock_when_done.take() {
-            // Dropping the outcome closes the vault it may hold.
-            return self.lock(reason);
+            self.lock(reason);
+            // Nobody should have to guess which password the vault has now.
+            if let Some(Outcome::Used(_, result)) = outcome {
+                let ending = result.unwrap_or_else(|error| sentence(&error));
+                self.show_info(format!("{reason}. {ending}"));
+            }
+            return;
         }
         match outcome {
-            None => self.show_error("Internal error; the operation did not finish"),
+            // The vault went down with the operation, if it had it.
+            None => self.forget(Some(Message::Error(
+                "Internal error; the operation did not finish".into(),
+            ))),
+            Some(Outcome::Used(vault, result)) => self.used(vault, result),
             Some(Outcome::Opened(Ok(vault))) => self.opened(vault),
             Some(Outcome::Opened(Err(error))) => self.show_error(sentence(&error)),
         }
@@ -574,12 +600,10 @@ impl App {
         self.vault = Some(vault);
         self.screen = Screen::Accounts;
         self.reload();
-        let damaged = self
-            .accounts
-            .as_ref()
-            .map_or(0, |accounts| accounts.index().damaged().len());
+        let damaged = self.damaged();
         if damaged > 0 {
-            self.show_error(format!("{damaged} damaged and cannot be read"));
+            let plural = if damaged == 1 { "" } else { "s" };
+            self.show_error(format!("{damaged} damaged account{plural}. See Ctrl+O"));
         }
     }
 
@@ -614,6 +638,7 @@ impl App {
         match &mut self.screen {
             Screen::Detail(detail) => return detail.draw(frame, body),
             Screen::Editor(editor) => return editor.draw(frame, body),
+            Screen::Menu(menu) => menu.draw(frame, body),
             Screen::Mover(mover) => {
                 if let Some(accounts) = &self.accounts {
                     mover.draw(frame, body, accounts.index());
@@ -635,9 +660,13 @@ impl App {
             Screen::Editor(editor) if editor.target().is_some() => "Edit account".into(),
             Screen::Editor(_) => "New account".into(),
             Screen::Mover(_) => "Move account".into(),
+            Screen::Menu(_) => "Vault options".into(),
             Screen::Form(form) => match form.kind {
                 FormKind::Unlock => "Password manager".into(),
                 FormKind::Create => "Create a vault".into(),
+                FormKind::ChangePassword => "Change the master password".into(),
+                FormKind::Export => "Export a copy".into(),
+                FormKind::Import => "Import accounts".into(),
             },
             Screen::Accounts => {
                 let summary = self.accounts.as_ref().map(Accounts::summary);
@@ -679,6 +708,13 @@ impl App {
             hint("←→", "Change length"),
             hint("Space", "Turn on or off"),
         ];
+        const MENU: &[Hint] = &[
+            hint("Enter", "Choose"),
+            hint("Esc", "Back"),
+            hint("↑↓", "Move"),
+            hint("Ctrl+L", "Lock"),
+            hint("Ctrl+Q", "Quit"),
+        ];
         const MOVER: &[Hint] = &[
             hint("Enter", "Place here"),
             hint("Esc", "Cancel"),
@@ -693,9 +729,13 @@ impl App {
             Screen::Editor(editor) if editor.is_revealed() => EDITOR_REVEALED,
             Screen::Editor(_) => EDITOR,
             Screen::Mover(_) => MOVER,
+            Screen::Menu(_) => MENU,
             Screen::Detail(detail) if detail.is_revealed() => REVEALED,
             Screen::Detail(_) => HIDDEN,
             Screen::Form(form) => match form.kind {
+                FormKind::ChangePassword => TASK_CHANGE,
+                FormKind::Export => TASK_EXPORT,
+                FormKind::Import => TASK_IMPORT,
                 FormKind::Unlock => {
                     const {
                         &[
@@ -721,6 +761,7 @@ impl App {
                     &[
                         hint("Enter", "Open"),
                         hint("Ctrl+N", "New account"),
+                        hint("Ctrl+O", "Vault options"),
                         hint("Esc", "Clear search"),
                         hint("↑↓", "Choose"),
                         hint("Ctrl+L", "Lock"),
@@ -730,6 +771,20 @@ impl App {
             }
         }
     }
+}
+
+const TASK_CHANGE: &[Hint] = &task_hints("Change it");
+const TASK_EXPORT: &[Hint] = &task_hints("Export");
+const TASK_IMPORT: &[Hint] = &task_hints("Import");
+
+const fn task_hints(action: &'static str) -> [Hint; 5] {
+    [
+        hint("Enter", action),
+        hint("Esc", "Back"),
+        hint("Tab", "Next field"),
+        hint("Ctrl+L", "Lock"),
+        hint("Ctrl+Q", "Quit"),
+    ]
 }
 
 const EDITOR: &[Hint] = &editor_hints("Show");

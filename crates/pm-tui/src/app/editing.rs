@@ -176,6 +176,7 @@ impl App {
                 self.save(false);
             }
             Consent::Delete(id) => self.delete(id),
+            Consent::RemoveDamaged => self.remove_damaged(),
             Consent::Lock => self.lock("The vault is locked"),
             Consent::Quit => self.quit = true,
         }
