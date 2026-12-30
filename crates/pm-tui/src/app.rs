@@ -382,7 +382,7 @@ impl App {
         match form.kind {
             FormKind::Unlock => {}
             FormKind::Create => self.screen = Screen::Form(Form::unlock(form.text(0))),
-            FormKind::ChangePassword => self.open_menu(),
+            FormKind::ChangePassword | FormKind::Export | FormKind::Import => self.open_menu(),
         }
     }
 
@@ -668,6 +668,8 @@ impl App {
                 FormKind::Unlock => "Password manager".into(),
                 FormKind::Create => "Create a vault".into(),
                 FormKind::ChangePassword => "Change the master password".into(),
+                FormKind::Export => "Export a copy".into(),
+                FormKind::Import => "Import accounts".into(),
             },
             Screen::Accounts => {
                 let summary = self.accounts.as_ref().map(Accounts::summary);
@@ -735,6 +737,8 @@ impl App {
             Screen::Detail(_) => HIDDEN,
             Screen::Form(form) => match form.kind {
                 FormKind::ChangePassword => TASK_CHANGE,
+                FormKind::Export => TASK_EXPORT,
+                FormKind::Import => TASK_IMPORT,
                 FormKind::Unlock => {
                     const {
                         &[
@@ -773,6 +777,8 @@ impl App {
 }
 
 const TASK_CHANGE: &[Hint] = &task_hints("Change it");
+const TASK_EXPORT: &[Hint] = &task_hints("Export");
+const TASK_IMPORT: &[Hint] = &task_hints("Import");
 
 const fn task_hints(action: &'static str) -> [Hint; 5] {
     [

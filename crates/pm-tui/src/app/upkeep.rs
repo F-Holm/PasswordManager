@@ -1,10 +1,13 @@
 //! Taking care of the vault as a whole.
 
+use std::path::Path;
+
 use pm_core::{Error, SecretString, Vault};
 
 use super::{App, Outcome, Screen};
 use crate::form::{Form, FormKind};
 use crate::menu::{Menu, MenuAction, Task};
+use crate::paths;
 
 impl App {
     pub(super) fn open_menu(&mut self) {
@@ -22,6 +25,11 @@ impl App {
         };
         let form = match task {
             Task::ChangePassword => Form::change_password(),
+            Task::Export => {
+                let path = Path::new(&self.vault_path).with_extension("pmexport");
+                Form::export(&path.to_string_lossy())
+            }
+            Task::Import => Form::import(),
         };
         self.screen = Screen::Form(form);
     }
@@ -52,6 +60,24 @@ impl App {
                     vault.change_password(first.expose(), second.expose(), None)?;
                     Ok("The master password was changed".into())
                 });
+            }
+            FormKind::Export | FormKind::Import => {
+                let importing = form.kind == FormKind::Import;
+                let Ok(path) = paths::resolve(first.expose()) else {
+                    return self.show_error("Type the path of the file");
+                };
+                if importing {
+                    self.use_vault("Importing", move |vault| {
+                        let count = vault.import(path, second.expose())?;
+                        let plural = if count == 1 { "" } else { "s" };
+                        Ok(format!("{count} account{plural} imported"))
+                    });
+                } else {
+                    self.use_vault("Exporting", move |vault| {
+                        vault.export(&path)?;
+                        Ok(format!("Exported to {}", path.display()))
+                    });
+                }
             }
         }
     }
@@ -147,6 +173,36 @@ mod tests {
         user.enter("new one");
         user.wait();
         user.sees("Bank");
+    }
+
+    #[test]
+    fn exports_and_imports() {
+        let mut user = user();
+        choose(&mut user, 1);
+        user.press(KeyCode::Enter);
+        user.wait();
+        user.sees("Exported to");
+        let export = user.vault_path().with_extension("pmexport");
+        assert!(export.exists());
+        choose(&mut user, 1);
+        user.press(KeyCode::Enter);
+        user.wait();
+        user.sees("The file already exists");
+        user.press(KeyCode::Esc);
+        user.press(KeyCode::Esc);
+
+        choose(&mut user, 2);
+        user.enter(export.to_str().unwrap());
+        user.enter("wrong");
+        user.wait();
+        user.sees("Wrong password");
+        for _ in 0..5 {
+            user.press(KeyCode::Backspace);
+        }
+        user.enter(PASSWORD);
+        user.wait();
+        user.sees("1 account imported");
+        user.sees("2 accounts");
     }
 
     #[test]

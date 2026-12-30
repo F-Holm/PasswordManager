@@ -14,6 +14,8 @@ pub(crate) struct Menu {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Task {
     ChangePassword,
+    Export,
+    Import,
 }
 
 /// What the user wants after a key.
@@ -24,7 +26,11 @@ pub(crate) enum MenuAction {
     Back,
 }
 
-const TASKS: [(Task, &str); 1] = [(Task::ChangePassword, "Change the master password")];
+const TASKS: [(Task, &str); 3] = [
+    (Task::ChangePassword, "Change the master password"),
+    (Task::Export, "Export a copy"),
+    (Task::Import, "Import accounts"),
+];
 
 impl Menu {
     pub(crate) fn new() -> Self {
