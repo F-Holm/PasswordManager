@@ -1,0 +1,54 @@
+//! Terminal interface of the password manager.
+
+mod app;
+mod args;
+mod page;
+mod terminal;
+mod text;
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+use std::time::Duration;
+
+use app::App;
+use args::Command;
+use ratatui::crossterm::event;
+use terminal::Screen;
+
+/// How often to look for something to do when no key is pressed.
+const TICK: Duration = Duration::from_millis(200);
+
+fn main() -> ExitCode {
+    let result = match args::parse(std::env::args_os().skip(1)) {
+        Ok(Command::Help) => io::stdout().write_all(args::HELP.as_bytes()),
+        Ok(Command::Version) => writeln!(io::stdout(), "pm {}", env!("CARGO_PKG_VERSION")),
+        Ok(Command::Open(_)) => run(),
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "pm: {error}\nTry 'pm --help'.");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "pm: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> io::Result<()> {
+    let hardened = pm_core::harden_process();
+    let mut app = App::new();
+    if let Err(error) = hardened {
+        app.show_error(format!("This program could not be hardened: {error}"));
+    }
+    let mut screen = Screen::open()?;
+    while !app.should_quit() {
+        screen.draw(|frame| app.render(frame))?;
+        if event::poll(TICK)? {
+            app.handle(&event::read()?);
+        }
+    }
+    Ok(())
+}
