@@ -43,7 +43,7 @@ pub use index::{Index, IndexEntry};
 pub use password::{ALL_SYMBOLS, MAX_PASSWORD_LENGTH, PasswordOptions, generate_password};
 pub use vault::{AccountRecord, LockedVault, Vault};
 
-pub use pm_crypto::{CryptoError, KdfParams, SecretString};
+pub use pm_crypto::{CryptoError, KdfParams, SecretBytes, SecretString};
 pub use pm_model::{
     Account, AccountBuilder, AccountError, AccountId, Field, FieldKind, MAX_DESCRIPTION_SIZE,
     MAX_FIELD_NAME_SIZE, MAX_FIELD_VALUE_SIZE, Revision,
