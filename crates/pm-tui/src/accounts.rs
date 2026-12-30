@@ -41,6 +41,11 @@ impl Accounts {
         &self.index
     }
 
+    /// The account that the selection is on.
+    pub(crate) fn selected(&self) -> Option<AccountId> {
+        self.matches().nth(self.place()).map(|entry| entry.id)
+    }
+
     fn matches(&self) -> impl Iterator<Item = IndexEntry<'_>> {
         self.index.search(self.search.text())
     }

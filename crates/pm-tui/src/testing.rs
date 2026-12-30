@@ -1,6 +1,8 @@
 //! Driving the interface in tests as a user would.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
@@ -11,6 +13,7 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tempfile::TempDir;
 
 use crate::app::App;
+use crate::clipboard::Clipboard;
 use crate::clock::Moment;
 use crate::last_vault::LastVault;
 
@@ -22,6 +25,24 @@ pub(crate) const SIZES: [(u16, u16); 4] = [(30, 8), (40, 12), (80, 24), (200, 60
 /// The cheapest costs, to keep the tests fast.
 pub(crate) fn cheap() -> KdfParams {
     KdfParams::new(8, 1, 1).unwrap()
+}
+
+/// A clipboard of its own for every test.
+#[derive(Clone, Default)]
+struct FakeClipboard(Rc<RefCell<String>>);
+
+impl Clipboard for FakeClipboard {
+    fn copy(&mut self, text: &str) -> Result<(), String> {
+        self.0.replace(text.to_owned());
+        Ok(())
+    }
+
+    fn clear(&mut self, text: &str) -> bool {
+        if *self.0.borrow() == text {
+            self.0.take();
+        }
+        true
+    }
 }
 
 /// Adds an account with a password.
@@ -38,6 +59,7 @@ pub(crate) struct User {
     pub(crate) app: App,
     pub(crate) directory: TempDir,
     pub(crate) now: Moment,
+    clipboard: FakeClipboard,
 }
 
 impl User {
@@ -45,10 +67,17 @@ impl User {
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         let now = Moment::now();
+        let clipboard = FakeClipboard::default();
         let mut user = Self {
-            app: App::new(None, LastVault::in_directory(directory.path()), now),
+            app: App::new(
+                None,
+                LastVault::in_directory(directory.path()),
+                Box::new(clipboard.clone()),
+                now,
+            ),
             directory,
             now,
+            clipboard,
         };
         user.restart();
         user
@@ -56,7 +85,7 @@ impl User {
 
     pub(crate) fn restart(&mut self) {
         let last = LastVault::in_directory(self.directory.path());
-        self.app = App::new(None, last, self.now);
+        self.app = App::new(None, last, Box::new(self.clipboard.clone()), self.now);
         self.app.kdf_params = cheap();
     }
 
@@ -122,10 +151,36 @@ impl User {
         panic!("the operation never ended");
     }
 
-    pub(crate) fn screen_at(&mut self, (width, height): (u16, u16)) -> String {
+    fn render(&mut self, (width, height): (u16, u16)) -> (String, Option<String>) {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-        terminal.draw(|frame| self.app.render(frame)).unwrap();
-        terminal.backend().to_string()
+        let mut revealed = None;
+        terminal
+            .draw(|frame| revealed = self.app.render(frame))
+            .unwrap();
+        let revealed = revealed.map(|it| String::from_utf8(it.bytes().to_vec()).unwrap());
+        (terminal.backend().to_string(), revealed)
+    }
+
+    /// What the terminal library shows.
+    pub(crate) fn screen_at(&mut self, size: (u16, u16)) -> String {
+        self.render(size).0
+    }
+
+    /// The secret written over it.
+    pub(crate) fn revealed_at(&mut self, size: (u16, u16)) -> Option<String> {
+        self.render(size).1
+    }
+
+    pub(crate) fn revealed(&mut self) -> Option<String> {
+        self.revealed_at((80, 24))
+    }
+
+    pub(crate) fn clipboard(&self) -> String {
+        self.clipboard.0.borrow().clone()
+    }
+
+    pub(crate) fn set_clipboard(&self, text: &str) {
+        self.clipboard.0.replace(text.to_owned());
     }
 
     pub(crate) fn screen(&mut self) -> String {
