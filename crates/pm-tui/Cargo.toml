@@ -11,6 +11,7 @@ name = "pm"
 path = "src/main.rs"
 
 [dependencies]
+directories.workspace = true
 pm-core.workspace = true
 ratatui.workspace = true
 unicode-width.workspace = true
@@ -18,6 +19,9 @@ zeroize.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 signal-hook.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

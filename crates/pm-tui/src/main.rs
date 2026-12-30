@@ -2,8 +2,13 @@
 
 mod app;
 mod args;
+mod form;
+mod input;
 mod page;
+mod paths;
 mod terminal;
+#[cfg(test)]
+mod testing;
 mod text;
 mod wipe;
 
@@ -23,12 +28,14 @@ static ALLOCATOR: wipe::WipingAllocator = wipe::WipingAllocator;
 
 /// How often to look for something to do when no key is pressed.
 const TICK: Duration = Duration::from_millis(200);
+/// The same while an operation is about to end.
+const BUSY_TICK: Duration = Duration::from_millis(50);
 
 fn main() -> ExitCode {
     let result = match args::parse(std::env::args_os().skip(1)) {
         Ok(Command::Help) => io::stdout().write_all(args::HELP.as_bytes()),
         Ok(Command::Version) => writeln!(io::stdout(), "pm {}", env!("CARGO_PKG_VERSION")),
-        Ok(Command::Open(_)) => run(),
+        Ok(Command::Open(vault)) => run(vault),
         Err(error) => {
             let _ = writeln!(io::stderr(), "pm: {error}\nTry 'pm --help'.");
             return ExitCode::from(2);
@@ -43,19 +50,20 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> io::Result<()> {
+fn run(vault: Option<String>) -> io::Result<()> {
     let hardened = pm_core::harden_process();
     let terminated = termination_flag()?;
-    let mut app = App::new();
+    let mut app = App::new(vault);
     if let Err(error) = hardened {
         app.show_error(format!("This program could not be hardened: {error}"));
     }
     let mut screen = Screen::open()?;
     while !app.should_quit() && !terminated.load(Ordering::Relaxed) {
         screen.draw(|frame| app.render(frame))?;
-        if event::poll(TICK)? {
-            app.handle(&event::read()?);
+        if event::poll(if app.is_busy() { BUSY_TICK } else { TICK })? {
+            app.handle(event::read()?);
         }
+        app.tick();
     }
     Ok(())
 }

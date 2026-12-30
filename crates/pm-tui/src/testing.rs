@@ -1,0 +1,111 @@
+//! Driving the interface in tests as a user would.
+
+use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
+
+use pm_core::{KdfParams, Vault};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use tempfile::TempDir;
+
+use crate::app::App;
+
+pub(crate) const PASSWORD: &str = "correct horse";
+
+/// Every size that the screens are tested at.
+pub(crate) const SIZES: [(u16, u16); 4] = [(30, 8), (40, 12), (80, 24), (200, 60)];
+
+/// The cheapest costs, to keep the tests fast.
+pub(crate) fn cheap() -> KdfParams {
+    KdfParams::new(8, 1, 1).unwrap()
+}
+
+pub(crate) struct User {
+    pub(crate) app: App,
+    pub(crate) directory: TempDir,
+}
+
+impl User {
+    /// Starts the program where no vault exists yet.
+    pub(crate) fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let mut user = Self {
+            app: App::new(None),
+            directory,
+        };
+        user.restart();
+        user
+    }
+
+    pub(crate) fn restart(&mut self) {
+        self.app = App::new(None);
+        self.app.kdf_params = cheap();
+    }
+
+    pub(crate) fn vault_path(&self) -> PathBuf {
+        self.directory.path().join("test.vault")
+    }
+
+    /// Starts the program with a vault already open.
+    pub(crate) fn unlocked(fill: impl FnOnce(&mut Vault)) -> Self {
+        let mut user = Self::new();
+        let mut vault = Vault::create(user.vault_path(), PASSWORD, cheap()).unwrap();
+        fill(&mut vault);
+        drop(vault);
+        user.enter(user.vault_path().to_str().unwrap());
+        user.enter(PASSWORD);
+        user.wait();
+        user
+    }
+
+    pub(crate) fn press(&mut self, code: KeyCode) {
+        self.app.handle(Event::Key(KeyEvent::from(code)));
+    }
+
+    pub(crate) fn control(&mut self, letter: char) {
+        let key = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
+        self.app.handle(Event::Key(key));
+    }
+
+    pub(crate) fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.press(KeyCode::Char(c));
+        }
+    }
+
+    pub(crate) fn enter(&mut self, text: &str) {
+        self.type_text(text);
+        self.press(KeyCode::Enter);
+    }
+
+    /// Waits for the operation in progress.
+    pub(crate) fn wait(&mut self) {
+        for _ in 0..3000 {
+            self.app.tick();
+            if !self.app.is_busy() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the operation never ended");
+    }
+
+    pub(crate) fn screen_at(&mut self, (width, height): (u16, u16)) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| self.app.render(frame)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    pub(crate) fn screen(&mut self) -> String {
+        self.screen_at((80, 24))
+    }
+
+    /// Checks that a text is on the screen.
+    #[track_caller]
+    pub(crate) fn sees(&mut self, text: &str) {
+        let screen = self.screen();
+        assert!(screen.contains(text), "{text:?} is not in\n{screen}");
+    }
+}

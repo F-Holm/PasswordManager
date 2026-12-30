@@ -32,6 +32,7 @@ const MORE: Hint = hint("Ctrl+K", "All keys");
 /// Something to tell the user, until the next key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Message {
+    Info(String),
     Error(String),
 }
 
@@ -102,11 +103,14 @@ pub(crate) fn draw_text(frame: &mut Frame<'_>, area: Rect, content: &str) {
 }
 
 fn message_lines(message: &Message, columns: usize) -> Vec<Line<'static>> {
-    let Message::Error(content) = message;
+    let (content, color) = match message {
+        Message::Info(content) => (content, Color::Green),
+        Message::Error(content) => (content, Color::Red),
+    };
     text::wrap(content, columns)
         .into_iter()
         .filter_map(|line| content.get(line))
-        .map(|line| Line::from(text::fit(line, columns)).fg(Color::Red))
+        .map(|line| Line::from(text::fit(line, columns)).fg(color))
         .collect()
 }
 
@@ -143,6 +147,11 @@ fn flow(hints: impl Iterator<Item = Hint>, columns: usize) -> Vec<Line<'static>>
         }
     }
     lines
+}
+
+/// The first row of a list to show so that `selected` is in view.
+pub(crate) fn first_visible(selected: usize, rows: u16) -> usize {
+    (selected + 1).saturating_sub(usize::from(rows))
 }
 
 /// A number of rows, as the terminal counts them.
