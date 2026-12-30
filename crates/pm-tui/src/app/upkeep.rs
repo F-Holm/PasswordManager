@@ -30,6 +30,12 @@ impl App {
                 Form::export(&path.to_string_lossy())
             }
             Task::Import => Form::import(),
+            Task::Compact => {
+                return self.use_vault("Shrinking the file", |vault| {
+                    vault.compact()?;
+                    Ok("The file takes no more than it needs".into())
+                });
+            }
         };
         self.screen = Screen::Form(form);
     }
@@ -203,6 +209,15 @@ mod tests {
         user.wait();
         user.sees("1 account imported");
         user.sees("2 accounts");
+    }
+
+    #[test]
+    fn shrinks_the_file() {
+        let mut user = user();
+        choose(&mut user, 3);
+        user.wait();
+        user.sees("no more than it needs");
+        user.sees("Bank");
     }
 
     #[test]

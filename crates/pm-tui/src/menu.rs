@@ -16,6 +16,7 @@ pub(crate) enum Task {
     ChangePassword,
     Export,
     Import,
+    Compact,
 }
 
 /// What the user wants after a key.
@@ -26,10 +27,11 @@ pub(crate) enum MenuAction {
     Back,
 }
 
-const TASKS: [(Task, &str); 3] = [
+const TASKS: [(Task, &str); 4] = [
     (Task::ChangePassword, "Change the master password"),
     (Task::Export, "Export a copy"),
     (Task::Import, "Import accounts"),
+    (Task::Compact, "Shrink the file"),
 ];
 
 impl Menu {
