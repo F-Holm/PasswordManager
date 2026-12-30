@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use pm_core::{KdfParams, Vault};
+use pm_core::{Account, FieldKind, KdfParams, LockedVault, Vault};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
@@ -22,6 +22,16 @@ pub(crate) const SIZES: [(u16, u16); 4] = [(30, 8), (40, 12), (80, 24), (200, 60
 /// The cheapest costs, to keep the tests fast.
 pub(crate) fn cheap() -> KdfParams {
     KdfParams::new(8, 1, 1).unwrap()
+}
+
+/// Adds an account with a password.
+pub(crate) fn add(vault: &mut Vault, description: &str) {
+    let account = Account::builder(description)
+        .field(FieldKind::TEXT, "Username", "someone")
+        .field(FieldKind::TEXT, "Password", "hunter2")
+        .build()
+        .unwrap();
+    vault.add(&account).unwrap();
 }
 
 pub(crate) struct User {
@@ -64,6 +74,13 @@ impl User {
         user.enter(PASSWORD);
         user.wait();
         user
+    }
+
+    /// Opens the vault as another program would.
+    pub(crate) fn open_elsewhere(&self) -> Vault {
+        LockedVault::new(self.vault_path())
+            .unlock(PASSWORD)
+            .unwrap()
     }
 
     pub(crate) fn press(&mut self, code: KeyCode) {

@@ -1,5 +1,6 @@
 //! Terminal interface of the password manager.
 
+mod accounts;
 mod app;
 mod args;
 mod clock;
