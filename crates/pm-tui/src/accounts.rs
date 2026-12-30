@@ -46,6 +46,14 @@ impl Accounts {
         self.matches().nth(self.place()).map(|entry| entry.id)
     }
 
+    /// Selects an account, dropping a search that would hide it.
+    pub(crate) fn select_account(&mut self, id: AccountId) {
+        self.selected = Some(id);
+        if !self.matches().any(|entry| entry.id == id) {
+            self.search.clear();
+        }
+    }
+
     fn matches(&self) -> impl Iterator<Item = IndexEntry<'_>> {
         self.index.search(self.search.text())
     }
@@ -125,7 +133,7 @@ impl Accounts {
         let rows = rows.skip(usize::from(gap));
         if self.matches().next().is_none() {
             let explanation = if self.index.is_empty() {
-                "There are no accounts yet."
+                "There are no accounts yet. Ctrl+N adds one."
             } else {
                 "No account matches. Esc clears the search."
             };

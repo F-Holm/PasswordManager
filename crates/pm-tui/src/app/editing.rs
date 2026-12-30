@@ -1,0 +1,275 @@
+//! Adding, changing, moving and deleting accounts.
+
+use pm_core::Error;
+
+use super::{App, Screen};
+use crate::dialog::{Consent, Dialog};
+use crate::editor::{Editor, EditorAction};
+use crate::input::Edit;
+
+impl App {
+    pub(super) fn add_account(&mut self) {
+        self.screen = Screen::Editor(Editor::blank());
+    }
+
+    /// Edits the account on the screen.
+    pub(super) fn edit_account(&mut self) {
+        if let Screen::Detail(detail) = &self.screen {
+            self.screen = Screen::Editor(Editor::of(detail.record()));
+        }
+    }
+
+    pub(super) fn handle_editor(&mut self, action: EditorAction) {
+        let Screen::Editor(editor) = &mut self.screen else {
+            return;
+        };
+        match action {
+            EditorAction::None => {}
+            EditorAction::Reject => self.typed(Edit::Rejected),
+            EditorAction::ChooseField => self.show_error("Choose a field first"),
+            EditorAction::Cancel if editor.is_changed() => {
+                self.dialog = Some(Dialog::new(Consent::Discard));
+            }
+            EditorAction::Cancel => self.leave_editor(),
+            EditorAction::Save if !editor.has_description() => {
+                self.show_error("Type a description to find the account by");
+            }
+            EditorAction::Save => self.save(false),
+        }
+    }
+
+    /// Goes back to the account that was being edited, or to the list.
+    fn leave_editor(&mut self) {
+        let Screen::Editor(editor) = &self.screen else {
+            return;
+        };
+        let target = editor.target();
+        self.screen = Screen::Accounts;
+        if let Some((id, _)) = target {
+            self.open_account(id);
+        }
+    }
+
+    /// Saves the account being edited, over the changes of other programs
+    /// only if `overwrite`.
+    fn save(&mut self, overwrite: bool) {
+        let (Screen::Editor(editor), Some(vault)) = (&self.screen, &mut self.vault) else {
+            return;
+        };
+        let target = editor.target();
+        let saved = editor
+            .account()
+            .map_err(Error::from)
+            .and_then(|account| match target {
+                None => vault.add(&account),
+                Some((id, _)) if overwrite => vault.overwrite(id, &account).map(|_| id),
+                Some((id, revision)) => vault.edit(id, revision, &account).map(|_| id),
+            });
+        match saved {
+            Ok(id) => {
+                self.screen = Screen::Accounts;
+                self.reload();
+                if let Some(accounts) = &mut self.accounts {
+                    accounts.select_account(id);
+                }
+                self.open_account(id);
+                self.show_info("Saved");
+            }
+            Err(Error::Conflict) => self.dialog = Some(Dialog::new(Consent::Overwrite)),
+            Err(Error::AccountNotFound) => self.dialog = Some(Dialog::new(Consent::SaveAsNew)),
+            Err(error) => self.failed(&error),
+        }
+    }
+
+    /// Does what the user agreed to.
+    pub(super) fn agreed(&mut self, consent: Consent) {
+        match consent {
+            Consent::Discard => self.leave_editor(),
+            Consent::Overwrite => self.save(true),
+            Consent::SaveAsNew => {
+                if let Screen::Editor(editor) = &mut self.screen {
+                    editor.forget_target();
+                }
+                self.save(false);
+            }
+            Consent::Lock => self.lock("The vault is locked"),
+            Consent::Quit => self.quit = true,
+        }
+    }
+
+    /// Whether locking or quitting would lose what was typed.
+    pub(super) fn has_unsaved_changes(&self) -> bool {
+        matches!(&self.screen, Screen::Editor(editor) if editor.is_changed())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use pm_core::{Account, FieldKind};
+    use ratatui::crossterm::event::KeyCode;
+
+    use crate::testing::{SIZES, User, add};
+
+    /// Every field of an account as "name=value".
+    fn fields(user: &User, description: &str) -> Vec<String> {
+        let mut vault = user.open_elsewhere();
+        let index = vault.index().unwrap();
+        let id = index.search(description).next().unwrap().id;
+        let record = vault.get(id).unwrap();
+        let fields = record.account.fields();
+        fields
+            .map(|it| format!("{}={}", it.name, it.value))
+            .collect()
+    }
+
+    fn order(user: &User) -> Vec<String> {
+        let index = user.open_elsewhere().index().unwrap();
+        index
+            .entries()
+            .map(|it| it.description.to_owned())
+            .collect()
+    }
+
+    fn user() -> User {
+        User::unlocked(|vault| {
+            for description in ["a", "b", "c"] {
+                add(vault, description);
+            }
+        })
+    }
+
+    /// Opens the first account in the editor.
+    fn editing() -> User {
+        let mut user = user();
+        user.press(KeyCode::Enter);
+        user.press(KeyCode::Char('e'));
+        user
+    }
+
+    #[test]
+    fn adds_an_account_without_the_fields_left_blank() {
+        let mut user = user();
+        user.control('n');
+        user.enter("Bank");
+        user.press(KeyCode::Tab);
+        user.enter("me");
+        user.press(KeyCode::Tab);
+        user.enter("s3cret");
+        assert!(!user.screen().contains("s3cret"));
+        user.control('s');
+        user.sees("Saved");
+        assert_eq!(fields(&user, "Bank"), ["Username=me", "Password=s3cret"]);
+    }
+
+    #[test]
+    fn an_account_needs_a_description() {
+        let mut user = user();
+        user.control('n');
+        user.control('s');
+        user.sees("Type a description");
+        assert_eq!(order(&user).len(), 3);
+    }
+
+    #[test]
+    fn edits_every_part_of_an_account() {
+        let mut user = editing();
+        user.type_text("!");
+        user.press(KeyCode::Down);
+        user.control('d');
+        user.press(KeyCode::Down);
+        user.press(KeyCode::Down);
+        user.type_text("3");
+        user.control('n');
+        user.enter("Notes");
+        user.control('t');
+        user.control('t');
+        user.control('t');
+        user.sees("Note");
+        user.enter("one");
+        user.type_text("two");
+        user.control('s');
+        assert_eq!(fields(&user, "a!"), ["Password=hunter23", "Notes=one\ntwo"]);
+    }
+
+    #[test]
+    fn the_editor_reveals_one_value_and_only_on_request() {
+        let mut user = editing();
+        user.control('r');
+        user.sees("Choose a field first");
+        user.press(KeyCode::Tab);
+        user.control('r');
+        for size in SIZES {
+            assert!(user.revealed_at(size).unwrap().contains("someone"));
+            assert!(!user.screen_at(size).contains("someone"));
+        }
+        user.press(KeyCode::Tab);
+        assert_eq!(user.revealed(), None);
+        user.press(KeyCode::Tab);
+        user.control('r');
+        user.idle(Duration::from_secs(29));
+        assert!(user.revealed().unwrap().contains("hunter2"));
+        user.idle(Duration::from_secs(1));
+        assert_eq!(user.revealed(), None);
+    }
+
+    #[test]
+    fn unsaved_changes_are_not_lost_by_accident() {
+        let mut user = editing();
+        user.type_text("!");
+        user.press(KeyCode::Esc);
+        user.sees("The changes were not saved");
+        user.press(KeyCode::Enter);
+        user.press(KeyCode::Esc);
+        user.sees("a!");
+        user.control('q');
+        assert!(!user.app.should_quit());
+        user.press(KeyCode::Esc);
+        user.control('l');
+        user.sees("Lock without saving");
+        user.press(KeyCode::Esc);
+        user.press(KeyCode::Esc);
+        user.press(KeyCode::Char('y'));
+        user.sees("Username");
+        assert_eq!(order(&user), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn inactivity_does_not_wait_for_an_answer() {
+        let mut user = editing();
+        user.type_text("!");
+        user.press(KeyCode::Esc);
+        user.idle(Duration::from_mins(5));
+        user.sees("Locked after 5 minutes");
+    }
+
+    #[test]
+    fn asks_before_overwriting_the_changes_of_another_program() {
+        let mut user = editing();
+        user.type_text("!");
+        let mut other = user.open_elsewhere();
+        let id = other.index().unwrap().entries().next().unwrap().id;
+        let theirs = Account::builder("theirs").field(FieldKind::TEXT, "x", "y");
+        other.overwrite(id, &theirs.build().unwrap()).unwrap();
+        user.control('s');
+        user.sees("Another program changed this account");
+        assert_eq!(order(&user), ["theirs", "b", "c"]);
+        user.press(KeyCode::Char('y'));
+        user.sees("Saved");
+        assert_eq!(order(&user), ["a!", "b", "c"]);
+    }
+
+    #[test]
+    fn an_account_removed_meanwhile_can_be_saved_again() {
+        let mut user = editing();
+        user.type_text("!");
+        let mut other = user.open_elsewhere();
+        let id = other.index().unwrap().entries().next().unwrap().id;
+        other.remove(id).unwrap();
+        user.control('s');
+        user.press(KeyCode::Char('y'));
+        user.sees("Saved");
+        assert_eq!(order(&user), ["b", "c", "a!"]);
+    }
+}

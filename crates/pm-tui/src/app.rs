@@ -1,5 +1,7 @@
 //! What the program is showing and how it reacts to keys.
 
+mod editing;
+
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
@@ -16,7 +18,9 @@ use zeroize::Zeroizing;
 use crate::accounts::Accounts;
 use crate::clipboard::Clipboard;
 use crate::clock::Moment;
-use crate::detail::{Detail, DetailAction};
+use crate::detail::{Detail, DetailAction, HIDE_AFTER};
+use crate::dialog::{Consent, Dialog};
+use crate::editor::Editor;
 use crate::form::{Form, FormAction, FormKind};
 use crate::input::Edit;
 use crate::last_vault::LastVault;
@@ -41,6 +45,8 @@ pub(crate) struct App {
     accounts: Option<Accounts>,
     last_refresh: Moment,
     busy: Option<Busy>,
+    /// A question over the screen.
+    dialog: Option<Dialog>,
     message: Option<Message>,
     /// The list of keys, when open, and how far it is scrolled.
     keys: Option<usize>,
@@ -65,6 +71,7 @@ enum Screen {
     Form(Form),
     Accounts,
     Detail(Detail),
+    Editor(Editor),
 }
 
 /// A slow operation that runs on another thread.
@@ -95,6 +102,7 @@ impl App {
             accounts: None,
             last_refresh: now,
             busy: None,
+            dialog: None,
             message: None,
             keys: None,
             quit: false,
@@ -131,8 +139,11 @@ impl App {
     pub(crate) fn tick(&mut self, now: Moment) {
         self.finish_operation();
         self.watch_inactivity(now);
-        if let Screen::Detail(detail) = &mut self.screen {
-            detail.tick(now);
+        match &mut self.screen {
+            Screen::Detail(detail) => detail.tick(now),
+            // Hiding a value while it is being typed would be in the way.
+            Screen::Editor(editor) if now.since(self.last_activity) >= HIDE_AFTER => editor.hide(),
+            _ => {}
         }
         if let Some((_, copied)) = &self.copied
             && now.since(*copied) >= CLEAR_CLIPBOARD_AFTER
@@ -176,20 +187,34 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyEvent, now: Moment) {
-        if let Some('q' | 'c') = control(key) {
-            self.quit = true;
-            return;
-        }
-        if let Some('l') = control(key)
-            && self.vault_in_use()
-        {
-            self.lock("The vault is locked");
-            return;
+        // Insisting is as good as answering.
+        let asks = self.has_unsaved_changes() && self.dialog.is_none();
+        match control(key) {
+            Some('q' | 'c') if asks => return self.ask(Consent::Quit),
+            Some('q' | 'c') => {
+                self.quit = true;
+                return;
+            }
+            Some('l') if asks => return self.ask(Consent::Lock),
+            Some('l') if self.vault_in_use() => return self.lock("The vault is locked"),
+            _ => {}
         }
         if self.busy.is_some() {
             return;
         }
         self.message = None;
+        if let Some(dialog) = &self.dialog {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => {
+                    let consent = dialog.consent;
+                    self.dialog = None;
+                    self.agreed(consent);
+                }
+                KeyCode::Esc | KeyCode::Char('n' | 'N') => self.dialog = None,
+                _ => {}
+            }
+            return;
+        }
         match (control(key), &mut self.keys) {
             (Some('k'), keys) => *keys = if keys.is_some() { None } else { Some(0) },
             (_, Some(scroll)) => match key.code {
@@ -202,6 +227,12 @@ impl App {
         }
     }
 
+    fn ask(&mut self, consent: Consent) {
+        self.message = None;
+        self.keys = None;
+        self.dialog = Some(Dialog::new(consent));
+    }
+
     fn handle_screen_key(&mut self, key: KeyEvent, now: Moment) {
         match &mut self.screen {
             Screen::Form(form) => {
@@ -210,7 +241,9 @@ impl App {
             }
             Screen::Accounts => {
                 if let Some(accounts) = &mut self.accounts {
-                    if key.code == KeyCode::Enter {
+                    if control(key) == Some('n') {
+                        self.add_account();
+                    } else if key.code == KeyCode::Enter {
                         if let Some(id) = accounts.selected() {
                             self.open_account(id);
                         }
@@ -224,12 +257,18 @@ impl App {
                 DetailAction::None => {}
                 DetailAction::Back => self.screen = Screen::Accounts,
                 DetailAction::Copy => self.copy(now),
+                DetailAction::Edit => self.edit_account(),
             },
+            Screen::Editor(editor) => {
+                let action = editor.handle(key);
+                self.handle_editor(action);
+            }
         }
     }
 
     fn handle_paste(&mut self, pasted: &str) {
-        if self.busy.is_some() || self.keys.is_some() {
+        let covered = self.keys.is_some() || self.dialog.is_some();
+        if self.busy.is_some() || covered {
             return;
         }
         self.message = None;
@@ -243,6 +282,10 @@ impl App {
                     let edit = accounts.paste(pasted);
                     self.typed(edit);
                 }
+            }
+            Screen::Editor(editor) => {
+                let action = editor.paste(pasted);
+                self.handle_editor(action);
             }
             Screen::Detail(_) => {}
         }
@@ -413,6 +456,7 @@ impl App {
         self.screen = Screen::Form(Form::unlock(path));
         self.vault = None;
         self.accounts = None;
+        self.dialog = None;
         self.keys = None;
         self.message = message;
         self.locking_in = None;
@@ -537,10 +581,16 @@ impl App {
             draw_keys(frame, hints, scroll, message);
             return None;
         }
+        if let Some(dialog) = &self.dialog {
+            let body = page::draw(frame, dialog.title, message, dialog.hints())?;
+            page::draw_text(frame, body, &dialog.text);
+            return None;
+        }
         let title = self.title();
         let body = page::draw(frame, &title, message, hints)?;
         match &mut self.screen {
             Screen::Detail(detail) => return detail.draw(frame, body),
+            Screen::Editor(editor) => return editor.draw(frame, body),
             Screen::Form(form) => form.draw(frame, body),
             Screen::Accounts => {
                 if let Some(accounts) = &mut self.accounts {
@@ -554,6 +604,8 @@ impl App {
     fn title(&self) -> String {
         match &self.screen {
             Screen::Detail(detail) => detail.record().account.description().to_owned(),
+            Screen::Editor(editor) if editor.target().is_some() => "Edit account".into(),
+            Screen::Editor(_) => "New account".into(),
             Screen::Form(form) => match form.kind {
                 FormKind::Unlock => "Password manager".into(),
                 FormKind::Create => "Create a vault".into(),
@@ -570,6 +622,7 @@ impl App {
         const REVEALED: &[Hint] = &[
             hint("Enter", "Hide"),
             hint("C", "Copy"),
+            hint("E", "Edit"),
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
             hint("PgUp/PgDn", "Scroll"),
@@ -579,12 +632,15 @@ impl App {
         const HIDDEN: &[Hint] = &[
             hint("Enter", "Show"),
             hint("C", "Copy"),
+            hint("E", "Edit"),
             hint("Esc", "Back"),
             hint("↑↓", "Choose"),
             hint("Ctrl+L", "Lock"),
             hint("Ctrl+Q", "Quit"),
         ];
         match &self.screen {
+            Screen::Editor(editor) if editor.is_revealed() => EDITOR_REVEALED,
+            Screen::Editor(_) => EDITOR,
             Screen::Detail(detail) if detail.is_revealed() => REVEALED,
             Screen::Detail(_) => HIDDEN,
             Screen::Form(form) => match form.kind {
@@ -612,6 +668,7 @@ impl App {
                 const {
                     &[
                         hint("Enter", "Open"),
+                        hint("Ctrl+N", "New account"),
                         hint("Esc", "Clear search"),
                         hint("↑↓", "Choose"),
                         hint("Ctrl+L", "Lock"),
@@ -621,6 +678,23 @@ impl App {
             }
         }
     }
+}
+
+const EDITOR: &[Hint] = &editor_hints("Show");
+const EDITOR_REVEALED: &[Hint] = &editor_hints("Hide");
+
+const fn editor_hints(reveal: &'static str) -> [Hint; 9] {
+    [
+        hint("Ctrl+S", "Save"),
+        hint("Esc", "Cancel"),
+        hint("Tab", "Next"),
+        hint("Ctrl+R", reveal),
+        hint("Ctrl+N", "Add field"),
+        hint("Ctrl+D", "Remove field"),
+        hint("Ctrl+T", "Change type"),
+        hint("Ctrl+L", "Lock"),
+        hint("Ctrl+Q", "Quit"),
+    ]
 }
 
 /// The name of a file, for a title.

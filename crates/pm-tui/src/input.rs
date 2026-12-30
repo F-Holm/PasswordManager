@@ -9,6 +9,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::Line;
 
+use zeroize::Zeroizing;
+
 use crate::{page, text};
 
 /// Smallest buffer. It doubles as the text grows.
@@ -66,6 +68,11 @@ impl Input {
         self.len == 0
     }
 
+    /// Place of the cursor, in bytes.
+    pub(crate) fn cursor(&self) -> usize {
+        self.cursor
+    }
+
     /// Wipes the text.
     pub(crate) fn clear(&mut self) {
         *self = Self::new(self.limit);
@@ -94,6 +101,18 @@ impl Input {
             return Edit::Rejected;
         }
         self.insert(pasted)
+    }
+
+    /// Inserts a pasted text that may have several lines.
+    pub(crate) fn paste_lines(&mut self, pasted: &str) -> Edit {
+        // Terminals send line breaks the way the Enter key does.
+        let lines = Zeroizing::new(pasted.replace("\r\n", "\n").replace('\r', "\n"));
+        self.insert(&lines)
+    }
+
+    /// Starts a new line.
+    pub(crate) fn break_line(&mut self) -> Edit {
+        self.insert("\n")
     }
 
     fn insert(&mut self, inserted: &str) -> Edit {
@@ -247,6 +266,13 @@ mod tests {
         assert_eq!(input.paste("secret\r\n"), Edit::Changed);
         assert_eq!(input.text(), "secret");
         assert_eq!(input.paste("a\nb"), Edit::Rejected);
+    }
+
+    #[test]
+    fn pastes_several_lines_only_where_they_belong() {
+        let mut input = Input::new(100);
+        assert_eq!(input.paste_lines("a\r\nb\rc\n"), Edit::Changed);
+        assert_eq!(input.text(), "a\nb\nc\n");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::revealed::Revealed;
 use crate::{page, text};
 
 /// How long a value stays revealed.
-const HIDE_AFTER: Duration = Duration::from_secs(30);
+pub(crate) const HIDE_AFTER: Duration = Duration::from_secs(30);
 
 pub(crate) struct Detail {
     record: AccountRecord,
@@ -33,6 +33,7 @@ pub(crate) enum DetailAction {
     None,
     Back,
     Copy,
+    Edit,
 }
 
 impl Detail {
@@ -62,6 +63,7 @@ impl Detail {
         match key.code {
             KeyCode::Esc => return DetailAction::Back,
             KeyCode::Char('c' | 'C') => return DetailAction::Copy,
+            KeyCode::Char('e' | 'E') => return DetailAction::Edit,
             KeyCode::Up => self.select(self.selected.saturating_sub(1)),
             KeyCode::Down => self.select(self.selected + 1),
             KeyCode::Enter if self.revealed.is_some() => self.revealed = None,

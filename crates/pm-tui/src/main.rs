@@ -6,6 +6,8 @@ mod args;
 mod clipboard;
 mod clock;
 mod detail;
+mod dialog;
+mod editor;
 mod form;
 mod input;
 mod last_vault;
