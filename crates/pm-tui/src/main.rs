@@ -5,6 +5,7 @@ mod args;
 mod page;
 mod terminal;
 mod text;
+mod wipe;
 
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -14,6 +15,9 @@ use app::App;
 use args::Command;
 use ratatui::crossterm::event;
 use terminal::Screen;
+
+#[global_allocator]
+static ALLOCATOR: wipe::WipingAllocator = wipe::WipingAllocator;
 
 /// How often to look for something to do when no key is pressed.
 const TICK: Duration = Duration::from_millis(200);
