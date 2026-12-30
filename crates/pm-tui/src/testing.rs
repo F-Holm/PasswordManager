@@ -11,6 +11,7 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use tempfile::TempDir;
 
 use crate::app::App;
+use crate::clock::Moment;
 use crate::last_vault::LastVault;
 
 pub(crate) const PASSWORD: &str = "correct horse";
@@ -26,15 +27,18 @@ pub(crate) fn cheap() -> KdfParams {
 pub(crate) struct User {
     pub(crate) app: App,
     pub(crate) directory: TempDir,
+    pub(crate) now: Moment,
 }
 
 impl User {
     /// Starts the program where no vault exists yet.
     pub(crate) fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
+        let now = Moment::now();
         let mut user = Self {
-            app: App::new(None, LastVault::in_directory(directory.path())),
+            app: App::new(None, LastVault::in_directory(directory.path()), now),
             directory,
+            now,
         };
         user.restart();
         user
@@ -42,7 +46,7 @@ impl User {
 
     pub(crate) fn restart(&mut self) {
         let last = LastVault::in_directory(self.directory.path());
-        self.app = App::new(None, last);
+        self.app = App::new(None, last, self.now);
         self.app.kdf_params = cheap();
     }
 
@@ -63,12 +67,12 @@ impl User {
     }
 
     pub(crate) fn press(&mut self, code: KeyCode) {
-        self.app.handle(Event::Key(KeyEvent::from(code)));
+        self.app.handle(Event::Key(KeyEvent::from(code)), self.now);
     }
 
     pub(crate) fn control(&mut self, letter: char) {
         let key = KeyEvent::new(KeyCode::Char(letter), KeyModifiers::CONTROL);
-        self.app.handle(Event::Key(key));
+        self.app.handle(Event::Key(key), self.now);
     }
 
     pub(crate) fn type_text(&mut self, text: &str) {
@@ -82,10 +86,17 @@ impl User {
         self.press(KeyCode::Enter);
     }
 
+    /// Lets time pass without touching a key.
+    pub(crate) fn idle(&mut self, time: Duration) {
+        self.now.steady += time;
+        self.now.wall += time;
+        self.app.tick(self.now);
+    }
+
     /// Waits for the operation in progress.
     pub(crate) fn wait(&mut self) {
         for _ in 0..3000 {
-            self.app.tick();
+            self.app.tick(self.now);
             if !self.app.is_busy() {
                 return;
             }

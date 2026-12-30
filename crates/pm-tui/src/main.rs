@@ -2,6 +2,7 @@
 
 mod app;
 mod args;
+mod clock;
 mod form;
 mod input;
 mod last_vault;
@@ -21,6 +22,7 @@ use std::time::Duration;
 
 use app::App;
 use args::Command;
+use clock::Moment;
 use last_vault::LastVault;
 use ratatui::crossterm::event;
 use terminal::Screen;
@@ -55,17 +57,20 @@ fn main() -> ExitCode {
 fn run(vault: Option<String>) -> io::Result<()> {
     let hardened = pm_core::harden_process();
     let terminated = termination_flag()?;
-    let mut app = App::new(vault, LastVault::of_user());
+    let mut app = App::new(vault, LastVault::of_user(), Moment::now());
     if let Err(error) = hardened {
         app.show_error(format!("This program could not be hardened: {error}"));
     }
     let mut screen = Screen::open()?;
     while !app.should_quit() && !terminated.load(Ordering::Relaxed) {
+        if app.take_wipe_request() {
+            screen.wipe()?;
+        }
         screen.draw(|frame| app.render(frame))?;
         if event::poll(if app.is_busy() { BUSY_TICK } else { TICK })? {
-            app.handle(event::read()?);
+            app.handle(event::read()?, Moment::now());
         }
-        app.tick();
+        app.tick(Moment::now());
     }
     Ok(())
 }
