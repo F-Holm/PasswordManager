@@ -133,6 +133,25 @@ fn the_index_follows_the_list_order() {
 }
 
 #[test]
+fn searching_ignores_marks_and_the_case_of_every_letter() {
+    let fixture = Fixture::new();
+    let mut vault = fixture.create();
+    for description in ["Banco Nación", "PINGÜINO", "Peña", "Cafe\u{301}", "Ελλάδα"] {
+        vault.add(&account(description, "")).unwrap();
+    }
+    let index = vault.index().unwrap();
+    let search = |query: &str| -> Vec<_> { index.search(query).map(|e| e.position).collect() };
+    assert_eq!(search("nacion"), [0]);
+    assert_eq!(search("NACIÓN"), [0]);
+    assert_eq!(search("pinguino"), [1]);
+    assert_eq!(search("pingüíno"), [1]);
+    assert_eq!(search("pena"), [2]);
+    assert_eq!(search("café"), [3]);
+    assert_eq!(search("ΕΛΛΑΔΑ"), [4]);
+    assert_eq!(search("nacional"), [0; 0]);
+}
+
+#[test]
 fn searching_ignores_ascii_case() {
     let fixture = Fixture::new();
     let mut vault = fixture.create();
