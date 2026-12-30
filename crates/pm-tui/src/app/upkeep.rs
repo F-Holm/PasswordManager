@@ -5,13 +5,20 @@ use std::path::Path;
 use pm_core::{Error, SecretString, Vault};
 
 use super::{App, Outcome, Screen};
+use crate::dialog::{Consent, Dialog};
 use crate::form::{Form, FormKind};
 use crate::menu::{Menu, MenuAction, Task};
 use crate::paths;
 
 impl App {
     pub(super) fn open_menu(&mut self) {
-        self.screen = Screen::Menu(Menu::new());
+        self.screen = Screen::Menu(Menu::new(self.damaged()));
+    }
+
+    /// How many accounts cannot be read.
+    pub(super) fn damaged(&self) -> usize {
+        let accounts = self.accounts.as_ref();
+        accounts.map_or(0, |accounts| accounts.index().damaged().len())
     }
 
     pub(super) fn handle_menu(&mut self, action: MenuAction) {
@@ -35,6 +42,12 @@ impl App {
                     vault.compact()?;
                     Ok("The file takes no more than it needs".into())
                 });
+            }
+            Task::RemoveDamaged => {
+                let mut dialog = Dialog::new(Consent::RemoveDamaged);
+                dialog.text = format!("{} in total. {}", self.damaged(), dialog.text);
+                self.dialog = Some(dialog);
+                return;
             }
         };
         self.screen = Screen::Form(form);
@@ -115,14 +128,32 @@ impl App {
             Err(error) => self.failed(&error),
         }
     }
+
+    pub(super) fn remove_damaged(&mut self) {
+        let (Some(vault), Some(accounts)) = (&mut self.vault, &self.accounts) else {
+            return;
+        };
+        let damaged = accounts.index().damaged();
+        let removed = damaged.iter().try_for_each(|id| match vault.remove(*id) {
+            // Another program was faster.
+            Err(Error::AccountNotFound) => Ok(()),
+            result => result,
+        });
+        self.screen = Screen::Accounts;
+        self.reload();
+        match removed {
+            Ok(()) => self.show_info("The damaged accounts were removed"),
+            Err(error) => self.failed(&error),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use pm_core::LockedVault;
+    use pm_core::{LockedVault, Vault};
     use ratatui::crossterm::event::KeyCode;
 
-    use crate::testing::{PASSWORD, SIZES, User, add};
+    use crate::testing::{PASSWORD, SIZES, User, add, cheap};
 
     fn user() -> User {
         User::unlocked(|vault| add(vault, "Bank"))
@@ -218,6 +249,30 @@ mod tests {
         user.wait();
         user.sees("no more than it needs");
         user.sees("Bank");
+    }
+
+    #[test]
+    fn removes_damaged_accounts_after_agreeing() {
+        let mut user = User::new();
+        let mut vault = Vault::create(user.vault_path(), PASSWORD, cheap()).unwrap();
+        add(&mut vault, "Bank");
+        add(&mut vault, "Broken");
+        drop(vault);
+        rusqlite::Connection::open(user.vault_path())
+            .unwrap()
+            .execute_batch("UPDATE accounts SET description = zeroblob(length(description)) WHERE position = 1")
+            .unwrap();
+        user.enter(user.vault_path().to_str().unwrap());
+        user.enter(PASSWORD);
+        user.wait();
+        user.sees("1 damaged account");
+        choose(&mut user, 4);
+        user.sees("1 in total");
+        user.press(KeyCode::Char('y'));
+        user.sees("damaged accounts were removed");
+        assert_eq!(user.open_elsewhere().count().unwrap(), 1);
+        user.control('o');
+        assert!(!user.screen().contains("damaged"));
     }
 
     #[test]

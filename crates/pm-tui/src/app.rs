@@ -600,13 +600,10 @@ impl App {
         self.vault = Some(vault);
         self.screen = Screen::Accounts;
         self.reload();
-        let damaged = self
-            .accounts
-            .as_ref()
-            .map_or(0, |accounts| accounts.index().damaged().len());
+        let damaged = self.damaged();
         if damaged > 0 {
             let plural = if damaged == 1 { "" } else { "s" };
-            self.show_error(format!("{damaged} damaged account{plural} cannot be read"));
+            self.show_error(format!("{damaged} damaged account{plural}. See Ctrl+O"));
         }
     }
 
