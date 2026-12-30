@@ -11,8 +11,9 @@ It covers what the code must follow and how to write commit messages. A clean, c
 Run `just ci` before opening a pull request; CI runs the same checks on Linux, macOS and Windows.
 
 * Library code never panics, prints or exits: it returns a typed error. The lints enforce this.
-* `unsafe` is denied. Guarded memory and process hardening are the exceptions, and every block says why it is sound.
+* `unsafe` is denied. Guarded memory, process hardening and wiping freed memory are the exceptions, and every block says why it is sound.
 * Secrets live in `SecretBytes` or `SecretString`, never in a `String` or `Vec`, and never appear in `Debug` output.
+* The terminal library keeps a copy of all it draws: a value that is revealed goes through `Revealed` instead.
 * Tests describe behaviour. Do not add one only to raise the coverage.
 * Files written by earlier versions must keep opening. If `tests/format.rs` fails, the format changed: do not regenerate its fixtures.
 
@@ -79,6 +80,7 @@ Typical scopes:
 * `crypto`
 * `model`
 * `storage`
+* `tui`
 * `cargo`
 * `docs`
 
@@ -86,7 +88,7 @@ Examples:
 
 ```text
 fix(storage): handle corrupted database header
-feat(ui): add password strength indicator
+feat(tui): add password strength indicator
 ```
 
 Rules:
